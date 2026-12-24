@@ -38,6 +38,12 @@ class Db(context: Context, private val backupDir: File) :
 object Backup {
     private const val FORMAT = "gwaje-backup"
 
+    /**
+     * 안드로이드 14 이하는 같은 문장의 이전 실행 결과에서 열 이름을 가져와, 구조를 바꾼 뒤에도 새 열을 빠뜨린다.
+     * 구조 버전마다 문장이 달라지게 해서 막는다.
+     */
+    private fun tag(schema: Int) = "/* v$schema */"
+
     fun dump(db: SQLiteDatabase, schema: Int, app: String): JSONObject {
         val tables = JSONObject()
         val names = db.rawQuery(
@@ -45,7 +51,7 @@ object Backup {
         ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
         for (name in names) {
             val rows = JSONArray()
-            db.rawQuery("SELECT * FROM $name ORDER BY id", null).use { c ->
+            db.rawQuery("SELECT * FROM $name ORDER BY id ${tag(schema)}", null).use { c ->
                 while (c.moveToNext()) {
                     val row = JSONObject()
                     for (i in 0 until c.columnCount) {
@@ -77,7 +83,7 @@ object Backup {
         Db.migrate(db, 0, schema)
         for (name in Schema.tables) {
             val rows = tables.optJSONArray(name) ?: continue
-            val known = db.rawQuery("SELECT * FROM $name LIMIT 0", null).use { it.columnNames.toSet() }
+            val known = db.rawQuery("SELECT * FROM $name LIMIT 0 ${tag(schema)}", null).use { it.columnNames.toSet() }
             for (i in 0 until rows.length()) {
                 val row = rows.getJSONObject(i)
                 val cols = row.keys().asSequence().toList()

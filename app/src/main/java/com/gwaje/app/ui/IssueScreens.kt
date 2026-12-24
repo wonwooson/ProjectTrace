@@ -39,6 +39,7 @@ fun IssueDetailScreen(vm: AppViewModel, id: Long) {
     Page {
         Hint("${s.project(job.projectId)?.name.orEmpty()} > ${job.code} ${job.what}")
         if (issue.canceled) CanceledBadge()
+        LockHint(s, job)
         if (w != null) Badge("경고: ${w.type.label} ${w.days}일째", MaterialTheme.colorScheme.error)
 
         SectionTitle("1. 문제점")

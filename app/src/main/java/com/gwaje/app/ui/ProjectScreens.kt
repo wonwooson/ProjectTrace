@@ -142,7 +142,7 @@ fun ProjectDetailScreen(vm: AppViewModel, id: Long) {
             vm.save<Long>("달성목표를 추가했습니다.", { addingGoal = false }) { it.addGoal(id, text) }
         }) {
             Field("달성목표", text, { text = it }, lines = 2)
-            Hint("저장한 뒤에는 고치거나 지울 수 없습니다.")
+            Hint("저장한 뒤에는 고칠 수 없습니다. 잘못 추가했으면 목표를 눌러 취소하세요.")
         }
     }
     if (deleting) {

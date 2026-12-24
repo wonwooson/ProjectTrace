@@ -207,6 +207,21 @@ fun CancelDialog(vm: AppViewModel, kind: Kind, id: Long, canceled: Boolean, note
     }
 }
 
+/** 상위 항목 때문에 조회만 할 수 있을 때, 무엇을 먼저 해야 하는지 알려준다. */
+@Composable
+fun LockHint(s: Snapshot, job: Job, self: Boolean = false) {
+    val project = s.project(job.projectId)
+    val goal = s.goal(job.goalId)
+    val text = when {
+        project?.deletedAt != null -> "삭제한 과제라 조회만 할 수 있습니다."
+        project?.closedAt != null -> "마친 과제라 조회만 할 수 있습니다. '지난 과제'에서 다시 진행할 수 있습니다."
+        !self && job.canceled -> "취소한 Job에 속해 조회만 할 수 있습니다. 먼저 되돌릴 항목: ${job.code}"
+        self && goal?.canceled == true -> "달성목표도 취소되어 있습니다. 먼저 되돌릴 항목: ${goal.code}"
+        else -> return
+    }
+    Hint(text)
+}
+
 @Composable
 fun CanceledBadge() = Badge("취소됨", MaterialTheme.colorScheme.onSurfaceVariant)
 

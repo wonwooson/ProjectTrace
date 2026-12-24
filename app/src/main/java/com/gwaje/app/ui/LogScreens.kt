@@ -108,6 +108,9 @@ fun LogDetailScreen(vm: AppViewModel, id: Long) {
     Page {
         Hint("${log.date}, 등록 ${log.createdAt.formatTime()}")
         if (log.canceled) CanceledBadge()
+        val logIssue = s.issue(log.issueId)
+        if (logIssue?.canceled == true) Hint("취소한 이슈에 속해 조회만 할 수 있습니다. 먼저 되돌릴 항목: ${logIssue.code}")
+        (s.job(log.jobId) ?: s.job(logIssue?.jobId))?.let { LockHint(s, it) }
         Text(log.text, style = MaterialTheme.typography.bodyLarge)
         SectionTitle("연결")
         Text(linkText(s, log) ?: "연결되지 않았습니다.")

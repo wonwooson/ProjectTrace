@@ -64,6 +64,20 @@ class UpgradeTest {
         h.close()
     }
 
+    /** 안드로이드 14 이하는 구조가 바뀌어도 이전 SELECT * 의 열 이름을 다시 쓸 수 있다. */
+    @Test fun backupRightAfterUpgradeKeepsNewState() {
+        val app = RuntimeEnvironment.getApplication()
+        val file = app.getDatabasePath("gwaje.db").apply { parentFile!!.mkdirs() }
+        SQLiteDatabase.openOrCreateDatabase(file, null).use { fillV1(it); it.version = 1 }
+        val h = Db(app, File(temp.root, "b")); val db = h.writableDatabase
+        val r = Repo({ db }, File(temp.root, "b"), "test")
+        r.cancel(com.gwaje.app.domain.Kind.ISSUE, 1, "x")
+        val before = r.snapshot()
+        r.restore(r.exportJson())
+        assertEquals(before, r.snapshot())
+        h.close()
+    }
+
     @Test fun v1BackupRestores() {
         val old = SQLiteDatabase.create(null)
         fillV1(old)

@@ -32,6 +32,7 @@ fun JobDetailScreen(vm: AppViewModel, id: Long) {
             Spacer(Modifier.weight(1f))
             if (!job.done && !readOnly) TextButton(onClick = { changing = true }) { Text("기한 변경") }
         }
+        LockHint(s, job, self = true)
         if (job.done) Hint("${job.completedAt?.formatTime().orEmpty()} 완료, 완료 로그 ${job.completedLogId?.let { Kind.LOG.code(it) }.orEmpty()}")
         if (!job.canceled && Rules.dueConflict(s, job)) Text("이전 Job의 기한이 이 Job보다 늦습니다.", color = MaterialTheme.colorScheme.error)
 
@@ -62,8 +63,12 @@ fun JobDetailScreen(vm: AppViewModel, id: Long) {
             // 과제나 달성목표 때문에 잠겼으면 여기서 바꿀 수 있는 것이 없다.
             if (!s.isReadOnly(project.id) && s.goal(job.goalId)?.canceled != true) {
                 if (job.done) TextButton(onClick = { undoing = true }) { Text("완료 되돌리기", color = MaterialTheme.colorScheme.error) }
-                else CancelButton(vm, Kind.JOB, id, job.canceled, if (succs.isEmpty()) "" else
-                    "목록과 계산에서 빠지고 기록은 남습니다.\n더 이상 이 Job을 기다리지 않는 Job: ${succs.joinToString { it.code }}")
+                else CancelButton(vm, Kind.JOB, id, job.canceled, listOfNotNull(
+                    "목록과 계산에서 빠지고 기록은 남습니다. 나중에 되돌릴 수 있습니다.",
+                    "이 Job의 이슈 ${issues.size}개도 목록과 경고에서 빠집니다.".takeIf { issues.isNotEmpty() },
+                    "더 이상 이 Job을 기다리지 않는 Job: ${succs.joinToString { it.code }}".takeIf { succs.isNotEmpty() },
+                    "앞뒤 Job은 자동으로 연결하지 않습니다. 필요하면 과제의 일정에서 연결하세요.".takeIf { preds.isNotEmpty() && succs.isNotEmpty() },
+                ).joinToString("\n"))
             }
         }
     }
