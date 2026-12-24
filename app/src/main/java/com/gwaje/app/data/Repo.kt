@@ -6,7 +6,11 @@ import android.database.sqlite.SQLiteDatabase
 import com.gwaje.app.domain.*
 import org.json.JSONObject
 import java.io.File
+import java.util.Locale
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /** 사용자에게 그대로 보여줄 수 있는 규칙 위반. */
 class RuleException(message: String) : Exception(message)
@@ -72,14 +76,82 @@ class Repo(
 
     fun deleteProject(id: Long, reason: String) = tx { db ->
         writable(db, id)
+        if (!Rules.canDelete(snapshot(), id)) throw RuleException("기록이 있는 과제는 삭제할 수 없습니다. '과제 마치기'를 사용하세요.")
         db.set("project", id, "deleted_at" to now())
         log(db, Kind.PROJECT, id, "삭제", reason = reason.trim().ifEmpty { null })
+    }
+
+    /** 완료인지 중단인지는 저장하는 시점에 남은 일을 보고 정한다. 중단이면 사유가 필요하다. */
+    fun closeProject(id: Long, reason: String): CloseKind = tx { db ->
+        writable(db, id)
+        val kind = Rules.closeCheck(snapshot(), id).kind
+        val r = if (kind == CloseKind.STOPPED) required(reason, "중단 사유") else reason.trim().ifEmpty { null }
+        db.set("project", id, "closed_at" to now(), "closed_as" to kind.name)
+        log(db, Kind.PROJECT, id, kind.label, reason = r)
+        kind
+    }
+
+    fun reopenProject(id: Long, reason: String) = tx { db ->
+        val r = required(reason, "다시 진행 사유")
+        val p = snapshot().project(id) ?: throw RuleException("과제를 찾을 수 없습니다.")
+        if (p.deletedAt != null) throw RuleException("삭제된 과제는 조회만 할 수 있습니다.")
+        if (p.closedAt == null) throw RuleException("마친 과제가 아닙니다.")
+        db.set("project", id, "closed_at" to null, "closed_as" to null)
+        log(db, Kind.PROJECT, id, "다시 진행", "상태", p.closedAs?.label, "진행", r)
+    }
+
+    // ---------- 등록 취소 ----------
+    /** 행은 지우지 않고 계산과 목록에서만 뺀다. 되돌릴 수 있다. */
+    fun cancel(kind: Kind, id: Long, reason: String) = tx { db ->
+        val r = required(reason, "취소 사유")
+        val s = snapshot()
+        when (kind) {
+            Kind.GOAL -> {
+                val goal = s.goal(id) ?: notFound()
+                writable(db, goal.projectId)
+                if (goal.canceled) throw RuleException(CANCELED)
+                if (s.jobsOf(goal.projectId).any { it.goalId == id }) throw RuleException("이 목표의 Job을 먼저 취소하세요.")
+            }
+            Kind.JOB -> {
+                writableJob(db, id)
+                if (jobDone(db, id)) throw RuleException("완료를 먼저 되돌리세요.")
+            }
+            Kind.ISSUE -> writableIssue(db, id)
+            Kind.LOG -> {
+                val entry = s.log(id) ?: notFound()
+                if (entry.canceled) throw RuleException(CANCELED)
+                checkTarget(db, entry.jobId, entry.issueId)
+                if (completesJob(db, id)) throw RuleException("Job 완료를 먼저 되돌리세요.")
+            }
+            else -> error("cannot cancel $kind")
+        }
+        db.set(kind.name.lowercase(Locale.ROOT), id, "canceled_at" to now())
+        log(db, kind, id, "등록 취소", reason = r)
+    }
+
+    fun uncancel(kind: Kind, id: Long, reason: String) = tx { db ->
+        val r = required(reason, "되돌리는 사유")
+        val s = snapshot()
+        val canceled = when (kind) {
+            Kind.GOAL -> (s.goal(id) ?: notFound()).also { writable(db, it.projectId) }.canceled
+            Kind.JOB -> (s.job(id) ?: notFound()).also {
+                writable(db, it.projectId)
+                if (s.goal(it.goalId)?.canceled == true) throw RuleException("달성목표의 취소를 먼저 되돌리세요.")
+            }.canceled
+            Kind.ISSUE -> (s.issue(id) ?: notFound()).also { writableJob(db, it.jobId) }.canceled
+            Kind.LOG -> (s.log(id) ?: notFound()).also { checkTarget(db, it.jobId, it.issueId) }.canceled
+            else -> error("cannot uncancel $kind")
+        }
+        if (!canceled) throw RuleException("취소한 항목이 아닙니다.")
+        db.set(kind.name.lowercase(Locale.ROOT), id, "canceled_at" to null)
+        log(db, kind, id, "취소 되돌리기", reason = r)
     }
 
     // ---------- Job ----------
     fun createJob(goalId: Long, what: String, due: LocalDate, preds: List<Long>): Long = tx { db ->
         val projectId = db.long("SELECT project_id FROM goal WHERE id=?", goalId) ?: throw RuleException("달성목표를 선택하세요.")
         writable(db, projectId)
+        if (db.long("SELECT canceled_at FROM goal WHERE id=?", goalId) != null) throw RuleException(CANCELED)
         val w = required(what, "무엇을")
         val id = db.add("job", "project_id" to projectId, "goal_id" to goalId, "what" to w, "due_date" to due.toString(), "created_at" to now())
         log(db, Kind.JOB, id, "등록", new = "$w / ~$due / ${Kind.GOAL.code(goalId)}")
@@ -89,8 +161,7 @@ class Repo(
 
     fun changeDue(jobId: Long, due: LocalDate, reason: String) = tx { db ->
         val r = required(reason, "변경 사유")
-        val projectId = jobProject(db, jobId)
-        writable(db, projectId)
+        writableJob(db, jobId)
         if (jobDone(db, jobId)) throw RuleException("완료된 Job의 기한은 바꿀 수 없습니다.")
         val old = db.text("SELECT due_date FROM job WHERE id=?", jobId)
         if (old == due.toString()) throw RuleException("기존 기한과 같습니다.")
@@ -98,10 +169,21 @@ class Repo(
         log(db, Kind.JOB, jobId, "기한 변경", "기한", old, due.toString(), r)
     }
 
-    fun link(pred: Long, succ: Long) = tx { db -> writable(db, jobProject(db, succ)); insertLink(db, pred, succ) }
+    /** 로그와 이전 완료 이력은 그대로 둔다. 다시 완료하려면 새 로그를 등록해야 한다. */
+    fun undoComplete(jobId: Long, reason: String) = tx { db ->
+        val r = required(reason, "되돌리는 사유")
+        writableJob(db, jobId)
+        val at = db.long("SELECT completed_at FROM job WHERE id=?", jobId) ?: throw RuleException("완료된 Job이 아닙니다.")
+        val logCode = db.long("SELECT completed_log_id FROM job WHERE id=?", jobId)?.let { Kind.LOG.code(it) }
+        val time = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(MINUTES)
+        db.set("job", jobId, "completed_at" to null, "completed_log_id" to null)
+        log(db, Kind.JOB, jobId, "완료 되돌리기", "완료 로그", listOfNotNull(logCode, "$time 완료").joinToString(", "), null, r)
+    }
+
+    fun link(pred: Long, succ: Long) = tx { db -> writableJob(db, succ); insertLink(db, pred, succ) }
 
     fun unlink(pred: Long, succ: Long) = tx { db ->
-        writable(db, jobProject(db, succ))
+        writableJob(db, succ)
         val id = db.long("SELECT id FROM job_link WHERE pred_id=? AND succ_id=? AND removed_at IS NULL", pred, succ)
             ?: throw RuleException("이미 해제된 관계입니다.")
         db.set("job_link", id, "removed_at" to now())
@@ -110,7 +192,7 @@ class Repo(
 
     // ---------- 이슈 ----------
     fun createIssue(jobId: Long, problem: String): Long = tx { db ->
-        writable(db, jobProject(db, jobId))
+        writableJob(db, jobId)
         val p = required(problem, "문제점")
         val id = db.add("issue", "job_id" to jobId, "problem" to p, "created_at" to now())
         log(db, Kind.ISSUE, id, "등록", new = "$p / ${Kind.JOB.code(jobId)}")
@@ -121,8 +203,7 @@ class Repo(
     fun saveCheck(issueId: Long, text: String, done: Boolean) = saveStage(issueId, "check", "확인", text, done)
 
     private fun saveStage(issueId: Long, col: String, label: String, text: String, done: Boolean) = tx { db ->
-        val jobId = db.long("SELECT job_id FROM issue WHERE id=?", issueId) ?: throw RuleException("이슈를 찾을 수 없습니다.")
-        writable(db, jobProject(db, jobId))
+        writableIssue(db, issueId)
         val t = text.trim()
         if (done && t.isEmpty()) throw RuleException("$label 내용을 입력해야 완료할 수 있습니다.")
         val oldText = db.text("SELECT ${col}_text FROM issue WHERE id=?", issueId).orEmpty()
@@ -162,12 +243,13 @@ class Repo(
 
     fun linkLog(logId: Long, jobId: Long?, issueId: Long?) = tx { db ->
         if (jobId == null && issueId == null) throw RuleException("연결할 Job 또는 이슈를 선택하세요.")
+        if (db.long("SELECT canceled_at FROM log WHERE id=?", logId) != null) throw RuleException(CANCELED)
         checkTarget(db, jobId, issueId)
         val oldJob = db.long("SELECT job_id FROM log WHERE id=?", logId)
         val oldIssue = db.long("SELECT issue_id FROM log WHERE id=?", logId)
         if (oldJob != null || oldIssue != null) checkTarget(db, oldJob, oldIssue)
         if (oldJob == jobId && oldIssue == issueId) throw RuleException("이미 연결되어 있습니다.")
-        if (db.long("SELECT id FROM job WHERE completed_log_id=?", logId) != null)
+        if (completesJob(db, logId))
             throw RuleException("Job을 완료 처리한 로그는 연결을 바꿀 수 없습니다.")
         db.set("log", logId, "job_id" to jobId, "issue_id" to issueId)
         log(db, Kind.LOG, logId, "연결", "연결 대상", target(oldJob, oldIssue), target(jobId, issueId))
@@ -209,6 +291,7 @@ class Repo(
     }
 
     private fun insertLink(db: SQLiteDatabase, pred: Long, succ: Long) {
+        writableJob(db, pred)
         if (jobProject(db, pred) != jobProject(db, succ)) throw RuleException("같은 과제의 Job끼리만 연결할 수 있습니다.")
         val links = db.list("SELECT pred_id,succ_id FROM job_link WHERE removed_at IS NULL") { JobLink(it.getLong(0), it.getLong(1)) }
         if (JobLink(pred, succ) in links) throw RuleException("이미 연결된 관계입니다.")
@@ -221,7 +304,23 @@ class Repo(
         db.long("SELECT id FROM project WHERE id=?", projectId) ?: throw RuleException("과제를 찾을 수 없습니다.")
         if (db.long("SELECT deleted_at FROM project WHERE id=?", projectId) != null)
             throw RuleException("삭제된 과제는 조회만 할 수 있습니다.")
+        if (db.long("SELECT closed_at FROM project WHERE id=?", projectId) != null)
+            throw RuleException("마친 과제는 조회만 할 수 있습니다.")
     }
+
+    private fun writableJob(db: SQLiteDatabase, jobId: Long) {
+        writable(db, jobProject(db, jobId))
+        if (db.long("SELECT canceled_at FROM job WHERE id=?", jobId) != null) throw RuleException(CANCELED)
+    }
+
+    private fun writableIssue(db: SQLiteDatabase, issueId: Long) {
+        writableJob(db, db.long("SELECT job_id FROM issue WHERE id=?", issueId) ?: throw RuleException("이슈를 찾을 수 없습니다."))
+        if (db.long("SELECT canceled_at FROM issue WHERE id=?", issueId) != null) throw RuleException(CANCELED)
+    }
+
+    private fun completesJob(db: SQLiteDatabase, logId: Long) = db.long("SELECT id FROM job WHERE completed_log_id=?", logId) != null
+
+    private fun notFound(): Nothing = throw RuleException("항목을 찾을 수 없습니다.")
 
     private fun jobProject(db: SQLiteDatabase, jobId: Long): Long =
         db.long("SELECT project_id FROM job WHERE id=?", jobId) ?: throw RuleException("Job을 선택하세요.")
@@ -230,10 +329,8 @@ class Repo(
 
     private fun checkTarget(db: SQLiteDatabase, jobId: Long?, issueId: Long?) {
         if (jobId != null && issueId != null) throw RuleException("Job과 이슈 중 하나만 연결할 수 있습니다.")
-        val job = jobId ?: issueId?.let {
-            db.long("SELECT job_id FROM issue WHERE id=?", it) ?: throw RuleException("이슈를 찾을 수 없습니다.")
-        }
-        if (job != null) writable(db, jobProject(db, job))
+        if (jobId != null) writableJob(db, jobId)
+        if (issueId != null) writableIssue(db, issueId)
     }
 
     private fun target(jobId: Long?, issueId: Long?) = jobId?.let { Kind.JOB.code(it) } ?: issueId?.let { Kind.ISSUE.code(it) }
@@ -248,6 +345,9 @@ class Repo(
             "action" to action, "field" to field, "old_value" to old, "new_value" to new, "reason" to reason)
     }
 }
+
+private const val CANCELED = "취소한 항목은 조회만 할 수 있습니다."
+private val MINUTES = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
 private fun Cursor.longOrNull(i: Int): Long? = if (isNull(i)) null else getLong(i)
 
