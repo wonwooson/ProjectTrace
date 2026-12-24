@@ -33,11 +33,12 @@ fun IssueDetailScreen(vm: AppViewModel, id: Long) {
     val s = vm.data
     val issue = s.issue(id) ?: return
     val job = s.job(issue.jobId) ?: return
-    val readOnly = s.isReadOnly(job.projectId)
+    val readOnly = s.locked(issue)
     val w = if (readOnly) null else Rules.warning(issue, vm.today)
 
     Page {
         Hint("${s.project(job.projectId)?.name.orEmpty()} > ${job.code} ${job.what}")
+        if (issue.canceled) CanceledBadge()
         if (w != null) Badge("경고: ${w.type.label} ${w.days}일째", MaterialTheme.colorScheme.error)
 
         SectionTitle("1. 문제점")
@@ -52,12 +53,15 @@ fun IssueDetailScreen(vm: AppViewModel, id: Long) {
             vm.save<Unit>("확인을 저장했습니다.") { it.saveCheck(id, t, d) }
         }
 
-        val logs = s.logs.filter { it.issueId == id }
+        val logs = s.logs.filter { it.issueId == id && !it.canceled }
         SectionTitle("로그 ${logs.size}") {
             if (!readOnly) TextButton(onClick = { vm.push(Screen.NewLog(job.projectId, null, id, false)) }) { Text("로그 쓰기") }
         }
         logs.forEach { l -> LogRow(s, l) { vm.push(Screen.LogDetail(l.id)) } }
-        TextButton(onClick = { vm.push(Screen.History(Kind.ISSUE.name, id)) }) { Text("변경 이력") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { vm.push(Screen.History(Kind.ISSUE.name, id)) }) { Text("변경 이력") }
+            if (!s.locked(job)) CancelButton(vm, Kind.ISSUE, id, issue.canceled)
+        }
     }
 }
 

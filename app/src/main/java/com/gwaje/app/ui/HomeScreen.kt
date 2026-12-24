@@ -20,9 +20,9 @@ fun HomeScreen(vm: AppViewModel) {
     val s = vm.data
     val today = vm.today
     val warnings = Rules.warnings(s, today)
-    val open = s.jobs.filter { !it.done && s.project(it.projectId)?.deletedAt == null }.sortedBy { it.due }
+    val open = s.activeProjects.flatMap { s.jobsOf(it.id) }.filter { !it.done }.sortedBy { it.due }
     val urgent = open.filter { !it.due.isAfter(today.plusDays(SOON_DAYS)) }
-    val unlinked = s.logs.filter { !it.linked }
+    val unlinked = s.activeLogs.filter { !it.linked }
 
     Page {
         if (s.activeProjects.isEmpty()) {

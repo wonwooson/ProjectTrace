@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -21,6 +22,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.gwaje.app.AppViewModel
 import com.gwaje.app.domain.*
 import java.time.Instant
 import java.time.LocalDate
@@ -167,9 +169,46 @@ fun Confirm(title: String, confirm: String, onDismiss: () -> Unit, onConfirm: ()
         title = { Text(title) },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp), content = body) },
         confirmButton = { TextButton(onClick = onConfirm, enabled = enabled) { Text(confirm) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+        // '등록 취소'와 헷갈리지 않게 창을 닫는 버튼은 '닫기'로 쓴다.
+        dismissButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
     )
 }
+
+/** 상태를 바꾸는 창. [allowed] 가 false 면 안내만 보여준다. */
+@Composable
+fun ReasonDialog(
+    title: String, confirm: String, message: String, required: Boolean, busy: Boolean,
+    onDismiss: () -> Unit, allowed: Boolean = true, onConfirm: (String) -> Unit,
+) {
+    var reason by rememberSaveable { mutableStateOf("") }
+    Confirm(title, confirm, onDismiss, enabled = allowed && !busy && (!required || reason.isNotBlank()), onConfirm = { onConfirm(reason) }) {
+        if (message.isNotEmpty()) Text(message)
+        if (allowed && required) Field("사유 (필수)", reason, { reason = it }, lines = 2)
+    }
+}
+
+/** 화면 맨 아래의 '등록 취소' 또는 '취소 되돌리기' 버튼 하나와 그 확인 창. */
+@Composable
+fun CancelButton(vm: AppViewModel, kind: Kind, id: Long, canceled: Boolean, note: String = "") {
+    var asking by rememberSaveable { mutableStateOf(false) }
+    val label = if (canceled) "취소 되돌리기" else "등록 취소"
+    TextButton(onClick = { asking = true }) { Text(label, color = MaterialTheme.colorScheme.error) }
+    if (asking) CancelDialog(vm, kind, id, canceled, note) { asking = false }
+}
+
+@Composable
+fun CancelDialog(vm: AppViewModel, kind: Kind, id: Long, canceled: Boolean, note: String = "", allowed: Boolean = true, onDismiss: () -> Unit) {
+    val code = kind.code(id)
+    if (canceled) ReasonDialog("$code 취소를 되돌릴까요?", "취소 되돌리기", "다시 목록과 계산에 포함됩니다.", true, vm.busy, onDismiss) { r ->
+        vm.save<Unit>("취소를 되돌렸습니다.", { onDismiss() }) { it.uncancel(kind, id, r) }
+    }
+    else ReasonDialog("$code 등록을 취소할까요?", "등록 취소", note.ifEmpty { "목록과 계산에서 빠지고 기록은 남습니다. 나중에 되돌릴 수 있습니다." }, true, vm.busy, onDismiss, allowed) { r ->
+        vm.save<Unit>("등록을 취소했습니다.", { onDismiss() }) { it.cancel(kind, id, r) }
+    }
+}
+
+@Composable
+fun CanceledBadge() = Badge("취소됨", MaterialTheme.colorScheme.onSurfaceVariant)
 
 /** 완료·진행·지연·대기의 비율을 한 줄로 보여준다. */
 @Composable
@@ -187,13 +226,13 @@ fun JobRow(s: Snapshot, job: Job, today: LocalDate, showProject: Boolean = false
     Panel(onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CodeText(job.code)
-            StatusBadge(Rules.status(s, job, today))
+            if (job.canceled) CanceledBadge() else StatusBadge(Rules.status(s, job, today))
             Spacer(Modifier.weight(1f))
-            Hint(if (job.done) "~${job.due}" else "~${job.due}  ${dDay(job.due, today)}")
+            Hint(if (job.done || job.canceled) "~${job.due}" else "~${job.due}  ${dDay(job.due, today)}")
         }
         Text(job.what, style = MaterialTheme.typography.bodyLarge)
         if (showProject) s.project(job.projectId)?.let { Hint("${it.code} ${it.name}") }
-        if (Rules.dueConflict(s, job)) Text("이전 Job의 기한이 이 Job보다 늦습니다", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        if (!job.canceled && Rules.dueConflict(s, job)) Text("이전 Job의 기한이 이 Job보다 늦습니다", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -203,8 +242,8 @@ fun IssueRow(s: Snapshot, issue: Issue, today: LocalDate, onClick: () -> Unit) {
     Panel(onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CodeText(issue.code)
-            Badge(issue.stage.label, statusColor(if (issue.stage == IssueStage.CLOSED) JobStatus.DONE else JobStatus.ACTIVE))
-            if (w != null && s.projectOf(issue)?.deletedAt == null) Badge("경고 ${w.type.label} ${w.days}일째", MaterialTheme.colorScheme.error)
+            if (issue.canceled) CanceledBadge() else Badge(issue.stage.label, statusColor(if (issue.stage == IssueStage.CLOSED) JobStatus.DONE else JobStatus.ACTIVE))
+            if (w != null && !s.locked(issue)) Badge("경고 ${w.type.label} ${w.days}일째", MaterialTheme.colorScheme.error)
         }
         Text(issue.problem, style = MaterialTheme.typography.bodyLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
         s.job(issue.jobId)?.let { j -> Hint("${s.project(j.projectId)?.name.orEmpty()} > ${j.code} ${j.what}") }
@@ -216,6 +255,7 @@ fun LogRow(s: Snapshot, log: LogEntry, onClick: () -> Unit) {
     Panel(onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CodeText(log.code)
+            if (log.canceled) CanceledBadge()
             if (!log.linked) Badge("미연결", MaterialTheme.colorScheme.secondary)
             if (s.job(log.jobId)?.completedLogId == log.id) Badge("Job 완료", statusColor(JobStatus.DONE))
             Spacer(Modifier.weight(1f))

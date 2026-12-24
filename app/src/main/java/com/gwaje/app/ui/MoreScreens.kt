@@ -27,12 +27,13 @@ import java.io.File
 /** 과제 이력에는 그 과제에 속한 목표·Job·이슈·로그의 이력까지 함께 보여준다. */
 private fun related(s: Snapshot, kind: String, id: Long): (Event) -> Boolean {
     if (kind != Kind.PROJECT.name) return { it.kind == kind && it.entityId == id }
+    // 취소한 항목의 이력도 보여야 하므로 취소를 거르는 목록을 쓰지 않는다.
     val keys = buildSet {
         add(Kind.PROJECT.name to id)
-        s.goalsOf(id).forEach { add(Kind.GOAL.name to it.id) }
-        s.jobsOf(id).forEach { add(Kind.JOB.name to it.id) }
-        s.issuesOf(id).forEach { add(Kind.ISSUE.name to it.id) }
-        s.logsOf(id).forEach { add(Kind.LOG.name to it.id) }
+        s.goals.filter { it.projectId == id }.forEach { add(Kind.GOAL.name to it.id) }
+        s.jobs.filter { it.projectId == id }.forEach { add(Kind.JOB.name to it.id) }
+        s.issues.filter { s.projectOf(it)?.id == id }.forEach { add(Kind.ISSUE.name to it.id) }
+        s.logs.filter { s.projectOf(it)?.id == id }.forEach { add(Kind.LOG.name to it.id) }
     }
     return { (it.kind to it.entityId) in keys }
 }
@@ -140,8 +141,10 @@ fun HelpScreen() = Page {
     listOf(
         "시작하기" to "과제를 등록하고 달성목표를 추가한 뒤, 목표마다 Job을 등록합니다. 로그는 과제 없이 바로 쓸 수 있습니다.",
         "고칠 수 있는 것" to "Job 기한(사유 필수), 이슈의 조치와 확인, 로그의 연결 대상, Job의 선후 관계. 나머지는 등록 후 고칠 수 없습니다.",
-        "과제명을 바꾸려면" to "과제를 삭제하고 새로 등록합니다. 삭제된 과제의 기록은 ⋮ 메뉴의 '삭제된 과제'에서 볼 수 있습니다.",
-        "Job 완료" to "Job 화면의 '로그 쓰고 완료'를 누르거나, 로그를 쓸 때 완료 스위치를 켭니다. 완료는 되돌릴 수 없습니다.",
+        "과제명을 바꾸려면" to "로그가 없으면 과제를 삭제하고, 있으면 과제를 마친 뒤 새로 등록합니다. 기록은 ⋮ 메뉴의 '지난 과제'에서 볼 수 있습니다.",
+        "과제 마치기" to "로그가 있는 과제는 화면 아래에 '과제 마치기'가 나옵니다. 남은 Job과 이슈가 없으면 완료, 있으면 중단으로 기록합니다. '지난 과제'에서 열어 다시 진행할 수 있습니다.",
+        "잘못 등록했을 때" to "Job, 이슈, 로그는 상세 화면 아래의 '등록 취소'를, 달성목표는 과제 화면에서 목표 줄을 누릅니다. 진행률과 경고에서 빠지고 기록은 남으며, 과제 화면의 '취소한 항목'에서 되돌릴 수 있습니다.",
+        "Job 완료" to "Job 화면의 '로그 쓰고 완료'를 누르거나, 로그를 쓸 때 완료 스위치를 켭니다. 잘못 완료했으면 Job 화면 아래의 '완료 되돌리기'를 누르고, 새 로그로 다시 완료합니다.",
         "순차와 병행" to "Job을 등록할 때 순차는 기준 Job이 끝난 뒤, 병행은 기준 Job과 동시에 진행한다는 뜻입니다. 이전 Job이 끝나지 않아도 완료할 수는 있으며, 이때 확인 창에서 알려줍니다.",
         "Job 상태" to "대기는 이전 Job이 남은 상태, 진행은 시작할 수 있는 상태, 지연은 기한이 지난 상태입니다.",
         "현황 네 가지" to "요약은 진행률, 타임라인은 기간과 지연, 흐름도는 순서와 병행, 보드는 상태별 Job을 볼 때 씁니다.",

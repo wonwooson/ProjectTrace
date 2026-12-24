@@ -20,6 +20,7 @@ fun LogListScreen(vm: AppViewModel) {
     val unlinked = all.filter { !it.linked }
     val list = if (filter == 1) unlinked else all
     var limit by rememberSaveable { mutableStateOf(100) }
+    var showCanceled by rememberSaveable { mutableStateOf(false) }
     Page {
         Choice(listOf("전체 ${all.size}", "미연결 ${unlinked.size}"), filter) { filter = it }
         if (list.isEmpty()) Hint(if (filter == 1) "미연결 로그가 없습니다." else "로그가 없습니다. ＋ 버튼으로 바로 기록하세요.")
@@ -28,6 +29,12 @@ fun LogListScreen(vm: AppViewModel) {
             logs.forEach { l -> LogRow(s, l) { vm.push(Screen.LogDetail(l.id)) } }
         }
         if (list.size > limit) TextButton(onClick = { limit += 100 }) { Text("이전 로그 더 보기") }
+        // 과제에 속하지 않은 로그는 과제 화면에서 찾을 수 없으므로 여기서 보여준다.
+        val canceled = s.canceledFreeLogs
+        if (canceled.isNotEmpty()) {
+            TextButton(onClick = { showCanceled = !showCanceled }) { Text("취소한 로그 ${canceled.size}") }
+            if (showCanceled) canceled.forEach { l -> LogRow(s, l) { vm.push(Screen.LogDetail(l.id)) } }
+        }
     }
 }
 
@@ -81,7 +88,7 @@ fun NewLogScreen(vm: AppViewModel, init: Screen.NewLog) {
     if (confirming && job != null) {
         Confirm("${job.code} Job을 완료할까요?", "완료", { confirming = false }, enabled = !vm.busy, onConfirm = { save() }) {
             Text(job.what)
-            Text("완료는 되돌릴 수 없습니다.", color = MaterialTheme.colorScheme.error)
+            Text("되돌리려면 사유가 필요합니다.")
             val pending = s.predsOf(job.id).filter { !it.done }
             if (pending.isNotEmpty()) Text("아직 끝나지 않은 이전 Job: ${pending.joinToString { it.code }}")
             val open = s.issuesOfJob(job.id).filter { it.stage != IssueStage.CLOSED }
@@ -94,11 +101,13 @@ fun NewLogScreen(vm: AppViewModel, init: Screen.NewLog) {
 fun LogDetailScreen(vm: AppViewModel, id: Long) {
     val s = vm.data
     val log = s.log(id) ?: return
-    val readOnly = s.projectOf(log)?.deletedAt != null
+    val readOnly = s.locked(log)
+    val parentLocked = s.job(log.jobId)?.let { s.locked(it) } == true || s.issue(log.issueId)?.let { s.locked(it) } == true
     val completedBy = s.job(log.jobId)?.completedLogId == id
     var linking by rememberSaveable { mutableStateOf(false) }
     Page {
         Hint("${log.date}, 등록 ${log.createdAt.formatTime()}")
+        if (log.canceled) CanceledBadge()
         Text(log.text, style = MaterialTheme.typography.bodyLarge)
         SectionTitle("연결")
         Text(linkText(s, log) ?: "연결되지 않았습니다.")
@@ -120,6 +129,9 @@ fun LogDetailScreen(vm: AppViewModel, id: Long) {
                 }
             }
         }
-        TextButton(onClick = { vm.push(Screen.History(Kind.LOG.name, id)) }) { Text("변경 이력") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { vm.push(Screen.History(Kind.LOG.name, id)) }) { Text("변경 이력") }
+            if (!parentLocked && !completedBy) CancelButton(vm, Kind.LOG, id, log.canceled)
+        }
     }
 }

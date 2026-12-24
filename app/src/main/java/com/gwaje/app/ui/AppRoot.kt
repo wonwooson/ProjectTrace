@@ -152,7 +152,7 @@ private fun title(screen: Screen?, tab: Tab): String = when (screen) {
     is Screen.NewIssue -> "이슈 등록"
     is Screen.NewLog -> "로그 등록"
     is Screen.History -> "변경 이력"
-    is Screen.Deleted -> "삭제된 과제"
+    is Screen.Deleted -> "지난 과제"
     is Screen.BackupRestore -> "백업과 복원"
     is Screen.Settings -> "설정"
     is Screen.Help -> "도움말"
@@ -166,7 +166,7 @@ private fun MoreMenu(vm: AppViewModel) {
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             listOf(
                 "변경 이력" to Screen.History(null, 0), "백업과 복원" to Screen.BackupRestore,
-                "삭제된 과제" to Screen.Deleted, "설정" to Screen.Settings, "도움말" to Screen.Help,
+                "지난 과제" to Screen.Deleted, "설정" to Screen.Settings, "도움말" to Screen.Help,
             ).forEach { (label, target) ->
                 DropdownMenuItem(text = { Text(label) }, onClick = { open = false; vm.push(target) })
             }
