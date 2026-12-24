@@ -96,8 +96,9 @@ data class Snapshot(
     private val jobById = jobs.associateBy { it.id }
     private val issueById = issues.associateBy { it.id }
 
-    val activeProjects = projects.filter { it.deletedAt == null }
-    val deletedProjects = projects.filter { it.deletedAt != null }
+    val activeProjects = projects.filter { !it.ended }
+    /** 마쳤거나 삭제한 과제. 최근 것부터. */
+    val pastProjects = projects.filter { it.ended }.sortedByDescending { it.deletedAt ?: it.closedAt }
 
     fun project(id: Long?) = projectById[id]
     fun goal(id: Long?) = goalById[id]
@@ -105,21 +106,35 @@ data class Snapshot(
     fun issue(id: Long?) = issueById[id]
     fun log(id: Long?) = logs.firstOrNull { it.id == id }
 
-    fun goalsOf(projectId: Long) = goals.filter { it.projectId == projectId }
-    fun jobsOf(projectId: Long) = jobs.filter { it.projectId == projectId }
-    fun issuesOfJob(jobId: Long) = issues.filter { it.jobId == jobId }
-    fun issuesOf(projectId: Long) = issues.filter { job(it.jobId)?.projectId == projectId }
-    fun predsOf(jobId: Long) = links.filter { it.succ == jobId }.mapNotNull { job(it.pred) }
-    fun succsOf(jobId: Long) = links.filter { it.pred == jobId }.mapNotNull { job(it.succ) }
+    // 아래 목록은 모두 취소한 항목을 뺀다. links 는 취소를 되돌릴 때 순환이 생기지 않도록 거르지 않는다.
+    fun goalsOf(projectId: Long) = goals.filter { it.projectId == projectId && !it.canceled }
+    fun jobsOf(projectId: Long) = jobs.filter { it.projectId == projectId && !it.canceled }
+    fun issuesOfJob(jobId: Long) = issues.filter { it.jobId == jobId && !it.canceled }
+    fun issuesOf(projectId: Long) = issues.filter { i -> !i.canceled && job(i.jobId)?.let { it.projectId == projectId && !it.canceled } == true }
+    fun predsOf(jobId: Long) = links.filter { it.succ == jobId }.mapNotNull { job(it.pred) }.filter { !it.canceled }
+    fun succsOf(jobId: Long) = links.filter { it.pred == jobId }.mapNotNull { job(it.succ) }.filter { !it.canceled }
+
+    fun canceledGoalsOf(projectId: Long) = goals.filter { it.projectId == projectId && it.canceled }
+    fun canceledJobsOf(projectId: Long) = jobs.filter { it.projectId == projectId && it.canceled }
+    fun canceledIssuesOf(projectId: Long) = issues.filter { it.canceled && projectOf(it)?.id == projectId }
+    fun canceledLogsOf(projectId: Long) = logs.filter { it.canceled && projectOf(it)?.id == projectId }
+    /** 어느 과제에도 속하지 않은 취소한 로그. */
+    val canceledFreeLogs get() = logs.filter { it.canceled && !it.linked }
 
     fun projectOf(issue: Issue): Project? = project(job(issue.jobId)?.projectId)
     fun projectOf(log: LogEntry): Project? = project(
         job(log.jobId)?.projectId ?: issue(log.issueId)?.let { job(it.jobId)?.projectId }
     )
-    fun logsOf(projectId: Long) = logs.filter { projectOf(it)?.id == projectId }
-    fun isReadOnly(projectId: Long?) = project(projectId)?.deletedAt != null
+    fun logsOf(projectId: Long) = logs.filter { !it.canceled && projectOf(it)?.id == projectId }
+    fun isReadOnly(projectId: Long?) = project(projectId)?.ended == true
 
-    /** 삭제된 과제의 이슈·로그는 전체 목록에서 뺀다. 미연결 로그는 포함한다. */
-    val activeIssues get() = issues.filter { projectOf(it)?.deletedAt == null }
-    val activeLogs get() = logs.filter { projectOf(it)?.deletedAt == null }
+    /** 자신이나 상위 항목이 취소됐거나 과제가 끝나서 조회만 할 수 있는가. */
+    fun locked(job: Job): Boolean = job.canceled || isReadOnly(job.projectId)
+    fun locked(issue: Issue): Boolean = issue.canceled || job(issue.jobId)?.let { locked(it) } == true
+    fun locked(log: LogEntry): Boolean =
+        log.canceled || job(log.jobId)?.let { locked(it) } == true || issue(log.issueId)?.let { locked(it) } == true
+
+    val activeIssues get() = issues.filter { !locked(it) }
+    /** 마친 과제의 로그는 날짜별 업무 기록이므로 남기고, 삭제한 과제의 로그만 뺀다. 미연결 로그는 포함한다. */
+    val activeLogs get() = logs.filter { !it.canceled && projectOf(it)?.deletedAt == null }
 }

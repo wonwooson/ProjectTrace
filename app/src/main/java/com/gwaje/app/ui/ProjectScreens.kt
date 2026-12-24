@@ -171,7 +171,7 @@ fun NewProjectScreen(vm: AppViewModel) {
 
 @Composable
 fun DeletedScreen(vm: AppViewModel) = Page {
-    val list = vm.data.deletedProjects.sortedByDescending { it.deletedAt }
+    val list = vm.data.pastProjects
     if (list.isEmpty()) Hint("삭제된 과제가 없습니다.")
     list.forEach { p ->
         Panel({ vm.push(Screen.ProjectDetail(p.id)) }) {

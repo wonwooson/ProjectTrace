@@ -18,6 +18,11 @@ data class Progress(val total: Int, val done: Int, val late: Int, val active: In
 enum class WarningType(val label: String) { ACTION("조치 미완료"), CHECK("확인 미완료") }
 data class IssueWarning(val issue: Issue, val type: WarningType, val days: Long)
 
+/** 과제를 마칠 때 남은 일. 완료한 Job 이 하나도 없으면 남은 일이 없어도 중단이다. */
+data class CloseCheck(val openJobs: Int, val openIssues: Int, val doneJobs: Int) {
+    val kind get() = if (openJobs == 0 && openIssues == 0 && doneJobs > 0) CloseKind.DONE else CloseKind.STOPPED
+}
+
 data class GanttBar(val job: Job, val start: LocalDate, val end: LocalDate, val status: JobStatus, val conflict: Boolean)
 
 object Rules {
@@ -54,6 +59,15 @@ object Rules {
 
     fun warnings(s: Snapshot, today: LocalDate): List<IssueWarning> =
         s.activeIssues.mapNotNull { warning(it, today) }.sortedByDescending { it.days }
+
+    fun closeCheck(s: Snapshot, projectId: Long): CloseCheck {
+        val (done, open) = s.jobsOf(projectId).partition { it.done }
+        return CloseCheck(open.size, s.issuesOf(projectId).count { it.stage != IssueStage.CLOSED }, done.size)
+    }
+
+    /** 기록이 있는 과제는 삭제하지 않고 마친다. 끝난 과제가 잘못 등록한 과제와 섞이지 않게 한다. */
+    fun canDelete(s: Snapshot, projectId: Long): Boolean =
+        s.jobsOf(projectId).none { it.done } && s.logsOf(projectId).isEmpty()
 
     /** pred -> succ 를 추가하면 순환이 생기는가. */
     fun wouldCycle(links: List<JobLink>, pred: Long, succ: Long): Boolean {

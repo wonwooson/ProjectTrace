@@ -67,4 +67,67 @@ class RulesTest {
         assertFalse(bars.getValue(2).start.isAfter(bars.getValue(2).end))
         assertNotNull(bars[1])
     }
+
+    private val gone = 1L
+    private fun log(id: Long, job: Long?, canceled: Boolean = false) =
+        LogEntry(id, "log$id", today, 0, job, null, if (canceled) gone else null)
+
+    @Test fun canceledJobLeavesProgress() {
+        val s = snap(listOf(job(1, today, today), job(2, today.minusDays(3)).copy(canceledAt = gone)))
+        val p = Rules.progress(s, s.jobsOf(1), today)
+        assertEquals(1, p.total); assertEquals(100, p.percent)
+        assertEquals(listOf(2L), s.canceledJobsOf(1).map { it.id })
+    }
+
+    @Test fun canceledPredDoesNotBlock() {
+        val s = snap(listOf(job(1, today).copy(canceledAt = gone), job(2, today)), listOf(JobLink(1, 2)))
+        assertEquals(JobStatus.ACTIVE, Rules.status(s, s.job(2)!!, today))
+        assertTrue(s.predsOf(2).isEmpty()); assertTrue(s.succsOf(2).isEmpty())
+        assertEquals("순환 검사를 위해 연결은 남긴다", 1, s.links.size)
+    }
+
+    @Test fun noWarningWhenCanceledOrClosed() {
+        val base = snap(listOf(job(1, today))).copy(issues = listOf(issue(10)))
+        assertEquals(1, Rules.warnings(base, today).size)
+        assertEquals(0, Rules.warnings(base.copy(issues = listOf(issue(10).copy(canceledAt = gone))), today).size)
+        assertEquals(0, Rules.warnings(base.copy(jobs = listOf(job(1, today).copy(canceledAt = gone))), today).size)
+        assertEquals(0, Rules.warnings(base.copy(projects = listOf(base.projects[0].copy(closedAt = gone, closedAs = CloseKind.STOPPED))), today).size)
+    }
+
+    @Test fun closeKindFollowsWhatIsLeft() {
+        val done = job(1, today, today); val open = job(2, today)
+        fun kind(s: Snapshot) = Rules.closeCheck(s, 1).kind
+        assertEquals(CloseKind.DONE, kind(snap(listOf(done))))
+        assertEquals(CloseKind.STOPPED, kind(snap(listOf(done, open))))
+        assertEquals(CloseKind.STOPPED, kind(snap(listOf(done)).copy(issues = listOf(issue(1)))))
+        assertEquals("닫힌 이슈는 남은 일이 아니다", CloseKind.DONE, kind(snap(listOf(done)).copy(issues = listOf(issue(9, 5, 1)))))
+        assertEquals(CloseKind.DONE, kind(snap(listOf(done, open.copy(canceledAt = gone)))))
+        assertEquals("전부 취소한 과제는 완료가 아니다", CloseKind.STOPPED, kind(snap(listOf(open.copy(canceledAt = gone)))))
+    }
+
+    @Test fun projectWithoutRecordsCanBeDeleted() {
+        val s = snap(listOf(job(1, today)))
+        assertTrue(Rules.canDelete(s, 1))
+        assertFalse(Rules.canDelete(s.copy(logs = listOf(log(1, 1))), 1))
+        assertTrue(Rules.canDelete(s.copy(logs = listOf(log(1, 1, canceled = true))), 1))
+        assertFalse(Rules.canDelete(snap(listOf(job(1, today, today))), 1))
+    }
+
+    @Test fun closedProjectLogsStayInLogTab() {
+        val s = snap(listOf(job(1, today))).copy(logs = listOf(log(1, 1), log(2, null), log(3, null, canceled = true)))
+        val closed = s.copy(projects = listOf(s.projects[0].copy(closedAt = gone, closedAs = CloseKind.DONE)))
+        val deleted = s.copy(projects = listOf(s.projects[0].copy(deletedAt = gone)))
+        assertEquals(listOf(1L, 2L), closed.activeLogs.map { it.id })
+        assertEquals(listOf(2L), deleted.activeLogs.map { it.id })
+        assertEquals(listOf(3L), s.canceledFreeLogs.map { it.id })
+        assertTrue(closed.activeProjects.isEmpty()); assertEquals(1, closed.pastProjects.size)
+    }
+
+    @Test fun lockFollowsParents() {
+        val s = snap(listOf(job(1, today).copy(canceledAt = gone), job(2, today))).copy(issues = listOf(issue(1)), logs = listOf(log(1, 1), log(2, 2), log(3, null)))
+        assertTrue(s.locked(s.job(1)!!)); assertTrue(s.locked(s.issue(1)!!)); assertTrue(s.locked(s.log(1)!!))
+        assertFalse(s.locked(s.job(2)!!)); assertFalse(s.locked(s.log(2)!!)); assertFalse(s.locked(s.log(3)!!))
+        val closed = s.copy(projects = listOf(s.projects[0].copy(closedAt = gone, closedAs = CloseKind.DONE)))
+        assertTrue(closed.locked(closed.job(2)!!)); assertTrue(closed.isReadOnly(1))
+    }
 }
