@@ -16,19 +16,29 @@ enum class Kind(val prefix: String, val label: String) {
     fun code(id: Long): String = prefix + "-" + id.toString().padStart(3, '0')
 }
 
+/** 과제를 마칠 때 남은 일이 있는지 보고 앱이 정한다. */
+enum class CloseKind(val label: String) { DONE("완료"), STOPPED("중단") }
+
 data class Project(
     val id: Long, val name: String, val purpose: String, val startDate: LocalDate,
     val createdAt: Long, val deletedAt: Long?,
-) { val code get() = Kind.PROJECT.code(id) }
+    val closedAt: Long? = null, val closedAs: CloseKind? = null,
+) {
+    val code get() = Kind.PROJECT.code(id)
+    /** 마쳤거나 삭제한 과제. 조회만 할 수 있다. */
+    val ended get() = deletedAt != null || closedAt != null
+}
 
-data class Goal(val id: Long, val projectId: Long, val text: String, val createdAt: Long) {
+data class Goal(val id: Long, val projectId: Long, val text: String, val createdAt: Long, val canceledAt: Long? = null) {
     val code get() = Kind.GOAL.code(id)
+    val canceled get() = canceledAt != null
 }
 
 data class Job(
     val id: Long, val projectId: Long, val goalId: Long, val what: String, val due: LocalDate,
-    val createdAt: Long, val completedAt: Long?, val completedLogId: Long?,
+    val createdAt: Long, val completedAt: Long?, val completedLogId: Long?, val canceledAt: Long? = null,
 ) {
+    val canceled get() = canceledAt != null
     val code get() = Kind.JOB.code(id)
     val done get() = completedAt != null
 }
@@ -41,8 +51,9 @@ enum class IssueStage(val label: String) { PROBLEM("조치 대기"), ACTION("확
 data class Issue(
     val id: Long, val jobId: Long, val problem: String, val createdAt: Long,
     val actionText: String, val actionDoneAt: Long?,
-    val checkText: String, val checkDoneAt: Long?,
+    val checkText: String, val checkDoneAt: Long?, val canceledAt: Long? = null,
 ) {
+    val canceled get() = canceledAt != null
     val code get() = Kind.ISSUE.code(id)
     val stage get() = when {
         checkDoneAt != null -> IssueStage.CLOSED
@@ -53,8 +64,9 @@ data class Issue(
 
 data class LogEntry(
     val id: Long, val text: String, val date: LocalDate, val createdAt: Long,
-    val jobId: Long?, val issueId: Long?,
+    val jobId: Long?, val issueId: Long?, val canceledAt: Long? = null,
 ) {
+    val canceled get() = canceledAt != null
     val code get() = Kind.LOG.code(id)
     val linked get() = jobId != null || issueId != null
 }

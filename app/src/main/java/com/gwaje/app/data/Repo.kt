@@ -26,23 +26,24 @@ class Repo(
     fun snapshot(): Snapshot {
         val db = open()
         return Snapshot(
-            projects = db.list("SELECT id,name,purpose,start_date,created_at,deleted_at FROM project ORDER BY id") {
-                Project(it.getLong(0), it.getString(1), it.getString(2), LocalDate.parse(it.getString(3)), it.getLong(4), it.longOrNull(5))
+            projects = db.list("SELECT id,name,purpose,start_date,created_at,deleted_at,closed_at,closed_as FROM project ORDER BY id") {
+                Project(it.getLong(0), it.getString(1), it.getString(2), LocalDate.parse(it.getString(3)), it.getLong(4), it.longOrNull(5),
+                    it.longOrNull(6), it.getString(7)?.let(CloseKind::valueOf))
             },
-            goals = db.list("SELECT id,project_id,text,created_at FROM goal ORDER BY id") {
-                Goal(it.getLong(0), it.getLong(1), it.getString(2), it.getLong(3))
+            goals = db.list("SELECT id,project_id,text,created_at,canceled_at FROM goal ORDER BY id") {
+                Goal(it.getLong(0), it.getLong(1), it.getString(2), it.getLong(3), it.longOrNull(4))
             },
-            jobs = db.list("SELECT id,project_id,goal_id,what,due_date,created_at,completed_at,completed_log_id FROM job ORDER BY id") {
-                Job(it.getLong(0), it.getLong(1), it.getLong(2), it.getString(3), LocalDate.parse(it.getString(4)), it.getLong(5), it.longOrNull(6), it.longOrNull(7))
+            jobs = db.list("SELECT id,project_id,goal_id,what,due_date,created_at,completed_at,completed_log_id,canceled_at FROM job ORDER BY id") {
+                Job(it.getLong(0), it.getLong(1), it.getLong(2), it.getString(3), LocalDate.parse(it.getString(4)), it.getLong(5), it.longOrNull(6), it.longOrNull(7), it.longOrNull(8))
             },
             links = db.list("SELECT pred_id,succ_id FROM job_link WHERE removed_at IS NULL ORDER BY id") {
                 JobLink(it.getLong(0), it.getLong(1))
             },
-            issues = db.list("SELECT id,job_id,problem,created_at,action_text,action_done_at,check_text,check_done_at FROM issue ORDER BY id") {
-                Issue(it.getLong(0), it.getLong(1), it.getString(2), it.getLong(3), it.getString(4), it.longOrNull(5), it.getString(6), it.longOrNull(7))
+            issues = db.list("SELECT id,job_id,problem,created_at,action_text,action_done_at,check_text,check_done_at,canceled_at FROM issue ORDER BY id") {
+                Issue(it.getLong(0), it.getLong(1), it.getString(2), it.getLong(3), it.getString(4), it.longOrNull(5), it.getString(6), it.longOrNull(7), it.longOrNull(8))
             },
-            logs = db.list("SELECT id,text,log_date,created_at,job_id,issue_id FROM log ORDER BY log_date DESC, id DESC") {
-                LogEntry(it.getLong(0), it.getString(1), LocalDate.parse(it.getString(2)), it.getLong(3), it.longOrNull(4), it.longOrNull(5))
+            logs = db.list("SELECT id,text,log_date,created_at,job_id,issue_id,canceled_at FROM log ORDER BY log_date DESC, id DESC") {
+                LogEntry(it.getLong(0), it.getString(1), LocalDate.parse(it.getString(2)), it.getLong(3), it.longOrNull(4), it.longOrNull(5), it.longOrNull(6))
             },
         )
     }

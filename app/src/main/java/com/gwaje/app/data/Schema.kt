@@ -53,8 +53,21 @@ object Schema {
         block("log_no_delete", "BEFORE DELETE ON log"),
     )
 
+    /** 과제 마치기와 등록 취소. 새 열이 비어 있으면 진행 중이고 취소되지 않은 것이다. */
+    private val V2 = listOf(
+        "ALTER TABLE project ADD COLUMN closed_at INTEGER",
+        "ALTER TABLE project ADD COLUMN closed_as TEXT CHECK(closed_as IN ('DONE','STOPPED'))",
+        "ALTER TABLE goal ADD COLUMN canceled_at INTEGER",
+        "ALTER TABLE job ADD COLUMN canceled_at INTEGER",
+        "ALTER TABLE issue ADD COLUMN canceled_at INTEGER",
+        "ALTER TABLE log ADD COLUMN canceled_at INTEGER",
+        // V1 은 goal 의 모든 수정을 막았다. 내용은 계속 막고 취소만 허용한다.
+        "DROP TRIGGER goal_fixed",
+        block("goal_fixed", "BEFORE UPDATE OF id, project_id, text, created_at ON goal"),
+    )
+
     /** steps[n] 을 적용하면 버전 n+1 이 된다. 새 버전은 여기 끝에 추가. */
-    val steps: List<List<String>> = listOf(V1)
+    val steps: List<List<String>> = listOf(V1, V2)
     val version: Int get() = steps.size
 
     /** 복원 시 넣는 순서(부모 먼저). 새 테이블은 끝에 추가. */

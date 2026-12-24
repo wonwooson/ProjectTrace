@@ -81,7 +81,7 @@ class RepoTest {
         r.restore(json); ok("restore data", r.snapshot() == s1); ok("restore events +1", r.events().drop(1) == e1 && r.events()[0].code == "시스템")
         val s2 = r.snapshot(); val e2 = r.events()
         rejects("bad file", "읽을 수 없습니다") { r.restore("zzz") }; rejects("foreign json", "백업 파일이 아닙니다") { r.restore("{}") }
-        rejects("newer", "더 새로운") { r.restore(json.replace("\"schema\":1", "\"schema\":9")) }
+        rejects("newer", "더 새로운") { r.restore(json.replace("\"schema\":${Schema.version}", "\"schema\":9")) }
         rejects("corrupt mid restore", "") { r.restore(json.replace("\"what\":", "\"wat\":")) }
         ok("failed restore keeps everything", r.snapshot() == s2 && r.events() == e2)
         ok("ids not reused", r.addLog("새", d, null, null, false) > s1.logs.maxOf { it.id })
@@ -89,7 +89,7 @@ class RepoTest {
         // 업데이트 경로: 이전 버전 파일에 가상의 다음 버전을 적용
         val s3 = r.snapshot()
         val steps = Schema.steps + listOf(listOf("ALTER TABLE job ADD COLUMN memo TEXT", "CREATE TABLE tag(id INTEGER PRIMARY KEY, t TEXT)"))
-        Db.writeBackup(backups, "업데이트전-v1", Backup.dump(db, 1, "upgrade")); steps[1].forEach { db.execSQL(it) }
+        Db.writeBackup(backups, "업데이트전-v${Schema.version}", Backup.dump(db, Schema.version, "upgrade")); steps.last().forEach { db.execSQL(it) }
         ok("data intact after added column", r.snapshot() == s3); ok("backup files", r.autoBackups().size >= 2)
         h.close()
         assertEquals("실패한 항목", emptyList<String>(), failed)
