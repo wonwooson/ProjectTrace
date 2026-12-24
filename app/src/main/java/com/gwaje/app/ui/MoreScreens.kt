@@ -1,0 +1,150 @@
+package com.gwaje.app.ui
+
+import android.content.Intent
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.gwaje.app.AppViewModel
+import com.gwaje.app.BuildConfig
+import com.gwaje.app.data.RuleException
+import com.gwaje.app.domain.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/** 과제 이력에는 그 과제에 속한 목표·Job·이슈·로그의 이력까지 함께 보여준다. */
+private fun related(s: Snapshot, kind: String, id: Long): (Event) -> Boolean {
+    if (kind != Kind.PROJECT.name) return { it.kind == kind && it.entityId == id }
+    val keys = buildSet {
+        add(Kind.PROJECT.name to id)
+        s.goalsOf(id).forEach { add(Kind.GOAL.name to it.id) }
+        s.jobsOf(id).forEach { add(Kind.JOB.name to it.id) }
+        s.issuesOf(id).forEach { add(Kind.ISSUE.name to it.id) }
+        s.logsOf(id).forEach { add(Kind.LOG.name to it.id) }
+    }
+    return { (it.kind to it.entityId) in keys }
+}
+
+@Composable
+fun HistoryScreen(vm: AppViewModel, kind: String?, id: Long) {
+    var events by remember { mutableStateOf<List<Event>?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(vm.data) { events = withContext(Dispatchers.IO) { vm.repo.events() } }
+    val scoped = remember(events, vm.data) {
+        events?.let { e -> if (kind == null) e else e.filter(related(vm.data, kind, id)) }
+    }
+    val shown = remember(scoped, query) {
+        val q = query.trim()
+        scoped?.filter { e -> q.isEmpty() || listOf(e.code, e.action, e.field, e.oldValue, e.newValue, e.reason).any { it?.contains(q, ignoreCase = true) == true } }
+    }
+    Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
+        Field("번호 또는 내용으로 찾기 (예: J-003)", query, { query = it })
+        if (shown?.isEmpty() == true) Hint("해당하는 이력이 없습니다.", Modifier.padding(top = 12.dp))
+        LazyColumn(contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(shown.orEmpty(), key = { it.id }) { e ->
+                Panel {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CodeText(e.code)
+                        Text(e.action, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Hint(e.at.formatTime())
+                    }
+                    if (e.field != null) Text("${e.field}: ${e.oldValue ?: "없음"} → ${e.newValue ?: "없음"}")
+                    else e.newValue?.let { Text(it) }
+                    e.reason?.let { Text("사유: $it") }
+                    Hint("앱 ${e.appVersion}")
+                }
+            }
+        }
+    }
+}
+
+private const val MAX_BACKUP = 50 * 1024 * 1024
+
+@Composable
+fun BackupScreen(vm: AppViewModel) {
+    val context = LocalContext.current
+    var pending by remember { mutableStateOf<String?>(null) }
+    var files by remember { mutableStateOf<List<File>>(emptyList()) }
+    LaunchedEffect(vm.data) { files = withContext(Dispatchers.IO) { vm.repo.autoBackups() } }
+
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) vm.save<Unit>("백업 파일을 저장했습니다.") { repo ->
+            val out = context.contentResolver.openOutputStream(uri, "wt") ?: throw RuleException("파일을 쓸 수 없습니다.")
+            out.use { it.write(repo.exportJson().toByteArray()) }
+        }
+    }
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.save<String>("백업 파일을 읽었습니다.", { pending = it }) {
+            val input = context.contentResolver.openInputStream(uri) ?: throw RuleException("파일을 읽을 수 없습니다.")
+            val bytes = input.use { it.readBytes() }
+            if (bytes.size > MAX_BACKUP) throw RuleException("백업 파일이 너무 큽니다.")
+            bytes.decodeToString()
+        }
+    }
+
+    Page {
+        Text("데이터는 이 휴대폰에만 저장됩니다. 휴대폰 분실, 초기화, 앱 삭제에 대비해 백업 파일을 다른 곳에 보관하세요.")
+        SaveButton("백업 파일 내보내기", !vm.busy) { export.launch("gwaje-${vm.today}.json") }
+        OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }, enabled = !vm.busy,
+            shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("백업 파일에서 복원") }
+        SectionTitle("자동 백업 ${files.size}")
+        Hint("앱이 데이터 구조를 바꾸기 전과 복원하기 전에 자동으로 만듭니다. 앱을 지우면 함께 사라집니다.")
+        files.forEach { f ->
+            Panel {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text(f.name.substringBeforeLast('-')); Hint(f.lastModified().formatTime()) }
+                    TextButton(onClick = { vm.save<String>("백업 파일을 읽었습니다.", { pending = it }) { f.readText() } }, enabled = !vm.busy) { Text("복원") }
+                }
+            }
+        }
+    }
+    pending?.let { text ->
+        Confirm("이 백업으로 되돌릴까요?", "복원", { pending = null }, enabled = !vm.busy, onConfirm = {
+            pending = null
+            vm.save<Unit>("복원했습니다.") { it.restore(text) }
+        }) { Text("현재 데이터는 모두 백업 시점의 내용으로 바뀝니다. 바꾸기 전 상태는 자동 백업에 남습니다.") }
+    }
+}
+
+@Composable
+fun SettingsScreen() {
+    val context = LocalContext.current
+    Page {
+        SectionTitle("알림")
+        Text("이슈 경고를 하루 한 번, 오전 9시 무렵에 알립니다. 휴대폰 절전 상태에 따라 늦어질 수 있습니다.")
+        OutlinedButton(shape = RoundedCornerShape(8.dp), onClick = {
+            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+        }) { Text("휴대폰 알림 설정 열기") }
+        SectionTitle("경고 기준")
+        Text("문제점 등록 후 ${ACTION_LIMIT_DAYS}일 이내에 조치 완료가 없을 때")
+        Text("조치 완료 후 ${CHECK_LIMIT_DAYS}일 이내에 확인 완료가 없을 때")
+        SectionTitle("앱 정보")
+        Text("버전 ${BuildConfig.VERSION_NAME}")
+    }
+}
+
+@Composable
+fun HelpScreen() = Page {
+    listOf(
+        "시작하기" to "과제를 등록하고 달성목표를 추가한 뒤, 목표마다 Job을 등록합니다. 로그는 과제 없이 바로 쓸 수 있습니다.",
+        "고칠 수 있는 것" to "Job 기한(사유 필수), 이슈의 조치와 확인, 로그의 연결 대상, Job의 선후 관계. 나머지는 등록 후 고칠 수 없습니다.",
+        "과제명을 바꾸려면" to "과제를 삭제하고 새로 등록합니다. 삭제된 과제의 기록은 ⋮ 메뉴의 '삭제된 과제'에서 볼 수 있습니다.",
+        "Job 완료" to "Job 화면의 '로그 쓰고 완료'를 누르거나, 로그를 쓸 때 완료 스위치를 켭니다. 완료는 되돌릴 수 없습니다.",
+        "순차와 병행" to "Job을 등록할 때 순차는 기준 Job이 끝난 뒤, 병행은 기준 Job과 동시에 진행한다는 뜻입니다. 이전 Job이 끝나지 않아도 완료할 수는 있으며, 이때 확인 창에서 알려줍니다.",
+        "Job 상태" to "대기는 이전 Job이 남은 상태, 진행은 시작할 수 있는 상태, 지연은 기한이 지난 상태입니다.",
+        "현황 네 가지" to "요약은 진행률, 타임라인은 기간과 지연, 흐름도는 순서와 병행, 보드는 상태별 Job을 볼 때 씁니다.",
+        "추적" to "모든 등록과 변경은 지울 수 없는 이력으로 남습니다. ⋮ 메뉴의 '변경 이력'에서 번호로 찾을 수 있습니다.",
+    ).forEach { (t, b) -> SectionTitle(t); Text(b) }
+}

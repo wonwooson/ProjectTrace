@@ -1,0 +1,186 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package com.gwaje.app.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.gwaje.app.AppViewModel
+import com.gwaje.app.Screen
+import com.gwaje.app.Tab
+import com.gwaje.app.domain.Kind
+
+@Composable
+fun AppRoot(vm: AppViewModel) {
+    val top = vm.stack.lastOrNull()
+    val screen = top?.screen
+    val snackbar = remember { SnackbarHostState() }
+    val holder = rememberSaveableStateHolder()
+    var adding by remember { mutableStateOf(false) }
+
+    NotificationPermission()
+    LaunchedEffect(vm.message) {
+        vm.message?.let {
+            snackbar.showSnackbar(it)
+            // 표시하는 동안 새 메시지가 왔으면 그대로 둔다.
+            if (vm.message == it) vm.message = null
+        }
+    }
+    BackHandler(enabled = top != null || vm.tab != Tab.HOME) { if (top != null) vm.pop() else vm.tab = Tab.HOME }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(title(screen, vm.tab), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = {
+                    if (top != null) IconButton(onClick = { vm.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
+                },
+                actions = { if (top == null) MoreMenu(vm) },
+            )
+        },
+        bottomBar = {
+            if (top == null) NavigationBar {
+                Tab.entries.forEach { t ->
+                    NavigationBarItem(
+                        selected = vm.tab == t, onClick = { vm.tab = t },
+                        icon = {
+                            Icon(
+                                when (t) {
+                                    Tab.HOME -> Icons.Filled.Home
+                                    Tab.STATUS -> Icons.Filled.DateRange
+                                    Tab.PROJECTS -> Icons.AutoMirrored.Filled.List
+                                    Tab.ISSUES -> Icons.Filled.Warning
+                                    Tab.LOGS -> Icons.Filled.Edit
+                                }, contentDescription = null
+                            )
+                        },
+                        label = { Text(t.label) },
+                    )
+                }
+            }
+        },
+        floatingActionButton = {
+            val project = (screen as? Screen.ProjectDetail)?.id
+            if ((top == null || (project != null && !vm.data.isReadOnly(project))) && vm.loaded)
+                FloatingActionButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, contentDescription = "등록") }
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { pad ->
+        Box(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad)) {
+            if (!vm.loaded) return@Box
+            holder.SaveableStateProvider(top?.key ?: "tab-${vm.tab.name}") {
+                when (screen) {
+                    null -> when (vm.tab) {
+                        Tab.HOME -> HomeScreen(vm)
+                        Tab.STATUS -> StatusScreen(vm)
+                        Tab.PROJECTS -> ProjectListScreen(vm)
+                        Tab.ISSUES -> IssueListScreen(vm)
+                        Tab.LOGS -> LogListScreen(vm)
+                    }
+                    is Screen.ProjectDetail -> ProjectDetailScreen(vm, screen.id)
+                    is Screen.JobDetail -> JobDetailScreen(vm, screen.id)
+                    is Screen.IssueDetail -> IssueDetailScreen(vm, screen.id)
+                    is Screen.LogDetail -> LogDetailScreen(vm, screen.id)
+                    is Screen.NewProject -> NewProjectScreen(vm)
+                    is Screen.NewJob -> NewJobScreen(vm, screen.projectId)
+                    is Screen.NewIssue -> NewIssueScreen(vm, screen.projectId, screen.jobId)
+                    is Screen.NewLog -> NewLogScreen(vm, screen)
+                    is Screen.History -> HistoryScreen(vm, screen.kind, screen.id)
+                    is Screen.Deleted -> DeletedScreen(vm)
+                    is Screen.BackupRestore -> BackupScreen(vm)
+                    is Screen.Settings -> SettingsScreen()
+                    is Screen.Help -> HelpScreen()
+                }
+            }
+        }
+    }
+
+    if (adding) {
+        val project = (screen as? Screen.ProjectDetail)?.id
+        ModalBottomSheet(onDismissRequest = { adding = false }) {
+            val items = listOf(
+                Triple("로그", "내용만 써도 저장됩니다", Screen.NewLog(project, null, null, false)),
+                Triple("이슈", "Job을 선택하고 문제점을 기록", Screen.NewIssue(project, null)),
+                Triple("Job", "무엇을, 언제까지", Screen.NewJob(project)),
+                Triple("과제", "과제명, 진행 목적, 시작일", Screen.NewProject),
+            )
+            items.filter { project == null || it.third != Screen.NewProject }.forEach { (name, desc, target) ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { adding = false; vm.push(target) }.padding(horizontal = 24.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(64.dp))
+                    Hint(desc)
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+private fun title(screen: Screen?, tab: Tab): String = when (screen) {
+    null -> if (tab == Tab.HOME) "과제관리" else tab.label
+    is Screen.ProjectDetail -> Kind.PROJECT.code(screen.id)
+    is Screen.JobDetail -> Kind.JOB.code(screen.id)
+    is Screen.IssueDetail -> Kind.ISSUE.code(screen.id)
+    is Screen.LogDetail -> Kind.LOG.code(screen.id)
+    is Screen.NewProject -> "과제 등록"
+    is Screen.NewJob -> "Job 등록"
+    is Screen.NewIssue -> "이슈 등록"
+    is Screen.NewLog -> "로그 등록"
+    is Screen.History -> "변경 이력"
+    is Screen.Deleted -> "삭제된 과제"
+    is Screen.BackupRestore -> "백업과 복원"
+    is Screen.Settings -> "설정"
+    is Screen.Help -> "도움말"
+}
+
+@Composable
+private fun MoreMenu(vm: AppViewModel) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "더보기") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            listOf(
+                "변경 이력" to Screen.History(null, 0), "백업과 복원" to Screen.BackupRestore,
+                "삭제된 과제" to Screen.Deleted, "설정" to Screen.Settings, "도움말" to Screen.Help,
+            ).forEach { (label, target) ->
+                DropdownMenuItem(text = { Text(label) }, onClick = { open = false; vm.push(target) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationPermission() {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+}

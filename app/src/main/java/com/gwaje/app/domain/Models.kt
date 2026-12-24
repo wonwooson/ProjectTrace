@@ -1,0 +1,113 @@
+package com.gwaje.app.domain
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** 번호 앞글자. 한 번 정한 값은 바꾸지 않는다(이력이 이 값으로 연결된다). */
+enum class Kind(val prefix: String, val label: String) {
+    PROJECT("P", "과제"),
+    GOAL("G", "달성목표"),
+    JOB("J", "Job"),
+    ISSUE("I", "이슈"),
+    LOG("L", "로그"),
+    SYSTEM("S", "시스템");
+
+    fun code(id: Long): String = prefix + "-" + id.toString().padStart(3, '0')
+}
+
+data class Project(
+    val id: Long, val name: String, val purpose: String, val startDate: LocalDate,
+    val createdAt: Long, val deletedAt: Long?,
+) { val code get() = Kind.PROJECT.code(id) }
+
+data class Goal(val id: Long, val projectId: Long, val text: String, val createdAt: Long) {
+    val code get() = Kind.GOAL.code(id)
+}
+
+data class Job(
+    val id: Long, val projectId: Long, val goalId: Long, val what: String, val due: LocalDate,
+    val createdAt: Long, val completedAt: Long?, val completedLogId: Long?,
+) {
+    val code get() = Kind.JOB.code(id)
+    val done get() = completedAt != null
+}
+
+/** pred 가 끝나야 succ 를 시작한다. 연결이 없으면 병행이다. */
+data class JobLink(val pred: Long, val succ: Long)
+
+enum class IssueStage(val label: String) { PROBLEM("조치 대기"), ACTION("확인 대기"), CLOSED("확인 완료") }
+
+data class Issue(
+    val id: Long, val jobId: Long, val problem: String, val createdAt: Long,
+    val actionText: String, val actionDoneAt: Long?,
+    val checkText: String, val checkDoneAt: Long?,
+) {
+    val code get() = Kind.ISSUE.code(id)
+    val stage get() = when {
+        checkDoneAt != null -> IssueStage.CLOSED
+        actionDoneAt != null -> IssueStage.ACTION
+        else -> IssueStage.PROBLEM
+    }
+}
+
+data class LogEntry(
+    val id: Long, val text: String, val date: LocalDate, val createdAt: Long,
+    val jobId: Long?, val issueId: Long?,
+) {
+    val code get() = Kind.LOG.code(id)
+    val linked get() = jobId != null || issueId != null
+}
+
+data class Event(
+    val id: Long, val at: Long, val appVersion: String, val kind: String, val entityId: Long,
+    val action: String, val field: String?, val oldValue: String?, val newValue: String?, val reason: String?,
+) {
+    val code: String get() = Kind.entries.firstOrNull { it.name == kind }
+        ?.let { if (it == Kind.SYSTEM) it.label else it.code(entityId) } ?: "$kind-$entityId"
+}
+
+fun Long.toLocalDate(zone: ZoneId = ZoneId.systemDefault()): LocalDate =
+    Instant.ofEpochMilli(this).atZone(zone).toLocalDate()
+
+/** 화면은 항상 이 한 덩어리의 상태만 보고 그린다. */
+data class Snapshot(
+    val projects: List<Project> = emptyList(),
+    val goals: List<Goal> = emptyList(),
+    val jobs: List<Job> = emptyList(),
+    val links: List<JobLink> = emptyList(),
+    val issues: List<Issue> = emptyList(),
+    val logs: List<LogEntry> = emptyList(),
+) {
+    private val projectById = projects.associateBy { it.id }
+    private val goalById = goals.associateBy { it.id }
+    private val jobById = jobs.associateBy { it.id }
+    private val issueById = issues.associateBy { it.id }
+
+    val activeProjects = projects.filter { it.deletedAt == null }
+    val deletedProjects = projects.filter { it.deletedAt != null }
+
+    fun project(id: Long?) = projectById[id]
+    fun goal(id: Long?) = goalById[id]
+    fun job(id: Long?) = jobById[id]
+    fun issue(id: Long?) = issueById[id]
+    fun log(id: Long?) = logs.firstOrNull { it.id == id }
+
+    fun goalsOf(projectId: Long) = goals.filter { it.projectId == projectId }
+    fun jobsOf(projectId: Long) = jobs.filter { it.projectId == projectId }
+    fun issuesOfJob(jobId: Long) = issues.filter { it.jobId == jobId }
+    fun issuesOf(projectId: Long) = issues.filter { job(it.jobId)?.projectId == projectId }
+    fun predsOf(jobId: Long) = links.filter { it.succ == jobId }.mapNotNull { job(it.pred) }
+    fun succsOf(jobId: Long) = links.filter { it.pred == jobId }.mapNotNull { job(it.succ) }
+
+    fun projectOf(issue: Issue): Project? = project(job(issue.jobId)?.projectId)
+    fun projectOf(log: LogEntry): Project? = project(
+        job(log.jobId)?.projectId ?: issue(log.issueId)?.let { job(it.jobId)?.projectId }
+    )
+    fun logsOf(projectId: Long) = logs.filter { projectOf(it)?.id == projectId }
+    fun isReadOnly(projectId: Long?) = project(projectId)?.deletedAt != null
+
+    /** 삭제된 과제의 이슈·로그는 전체 목록에서 뺀다. 미연결 로그는 포함한다. */
+    val activeIssues get() = issues.filter { projectOf(it)?.deletedAt == null }
+    val activeLogs get() = logs.filter { projectOf(it)?.deletedAt == null }
+}

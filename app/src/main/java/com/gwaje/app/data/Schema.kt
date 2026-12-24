@@ -1,0 +1,65 @@
+package com.gwaje.app.data
+
+/**
+ * 데이터 구조. 규칙:
+ *  1. 이미 배포한 단계(아래 목록의 기존 항목)는 절대 고치지 않는다.
+ *  2. 기능을 추가할 때는 목록 끝에 새 단계를 추가한다. 앱이 다음 실행 때 자동 백업 후 순서대로 적용한다.
+ *  3. 기존 테이블·열은 지우지 않는다. 새 열/테이블만 추가한다.
+ */
+object Schema {
+    private val V1 = listOf(
+        """CREATE TABLE project(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, purpose TEXT NOT NULL,
+            start_date TEXT NOT NULL, created_at INTEGER NOT NULL, deleted_at INTEGER)""",
+        """CREATE TABLE goal(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES project(id),
+            text TEXT NOT NULL, created_at INTEGER NOT NULL)""",
+        """CREATE TABLE job(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES project(id),
+            goal_id INTEGER NOT NULL REFERENCES goal(id), what TEXT NOT NULL, due_date TEXT NOT NULL,
+            created_at INTEGER NOT NULL, completed_at INTEGER, completed_log_id INTEGER)""",
+        """CREATE TABLE job_link(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, pred_id INTEGER NOT NULL REFERENCES job(id),
+            succ_id INTEGER NOT NULL REFERENCES job(id), created_at INTEGER NOT NULL, removed_at INTEGER,
+            CHECK(pred_id <> succ_id))""",
+        "CREATE UNIQUE INDEX job_link_active ON job_link(pred_id, succ_id) WHERE removed_at IS NULL",
+        """CREATE TABLE issue(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, job_id INTEGER NOT NULL REFERENCES job(id),
+            problem TEXT NOT NULL, created_at INTEGER NOT NULL,
+            action_text TEXT NOT NULL DEFAULT '', action_done_at INTEGER,
+            check_text TEXT NOT NULL DEFAULT '', check_done_at INTEGER,
+            CHECK(check_done_at IS NULL OR action_done_at IS NOT NULL))""",
+        """CREATE TABLE log(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, log_date TEXT NOT NULL,
+            created_at INTEGER NOT NULL, job_id INTEGER REFERENCES job(id), issue_id INTEGER REFERENCES issue(id),
+            CHECK(job_id IS NULL OR issue_id IS NULL))""",
+        """CREATE TABLE event(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, app_version TEXT NOT NULL,
+            kind TEXT NOT NULL, entity_id INTEGER NOT NULL, action TEXT NOT NULL,
+            field TEXT, old_value TEXT, new_value TEXT, reason TEXT)""",
+        "CREATE INDEX event_entity ON event(kind, entity_id)",
+        // 수정 불가 규칙을 화면이 아니라 데이터베이스에서 막는다.
+        block("event_no_update", "BEFORE UPDATE ON event"),
+        block("event_no_delete", "BEFORE DELETE ON event"),
+        block("project_fixed", "BEFORE UPDATE OF id, name, purpose, start_date, created_at ON project"),
+        block("project_no_delete", "BEFORE DELETE ON project"),
+        block("goal_fixed", "BEFORE UPDATE ON goal"),
+        block("goal_no_delete", "BEFORE DELETE ON goal"),
+        block("job_fixed", "BEFORE UPDATE OF id, project_id, goal_id, what, created_at ON job"),
+        block("job_no_delete", "BEFORE DELETE ON job"),
+        block("issue_fixed", "BEFORE UPDATE OF id, job_id, problem, created_at ON issue"),
+        block("issue_no_delete", "BEFORE DELETE ON issue"),
+        block("log_fixed", "BEFORE UPDATE OF id, text, log_date, created_at ON log"),
+        block("log_no_delete", "BEFORE DELETE ON log"),
+    )
+
+    /** steps[n] 을 적용하면 버전 n+1 이 된다. 새 버전은 여기 끝에 추가. */
+    val steps: List<List<String>> = listOf(V1)
+    val version: Int get() = steps.size
+
+    /** 복원 시 넣는 순서(부모 먼저). 새 테이블은 끝에 추가. */
+    val tables = listOf("project", "goal", "job", "job_link", "issue", "log", "event")
+
+    private fun block(name: String, on: String) =
+        "CREATE TRIGGER $name $on BEGIN SELECT RAISE(ABORT, 'locked record'); END"
+}

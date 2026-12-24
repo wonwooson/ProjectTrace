@@ -1,0 +1,233 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package com.gwaje.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.gwaje.app.domain.*
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+
+private val dateTime = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+fun Long.formatTime(): String = Instant.ofEpochMilli(this).atZone(ZoneId.systemDefault()).format(dateTime)
+
+fun dDay(due: LocalDate, today: LocalDate): String {
+    val d = ChronoUnit.DAYS.between(today, due)
+    return when { d == 0L -> "오늘"; d > 0 -> "D-$d"; else -> "${-d}일 지남" }
+}
+
+@Composable
+fun CodeText(code: String, color: Color = MaterialTheme.colorScheme.primary) {
+    Text(code, color = color, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold,
+        style = MaterialTheme.typography.labelLarge, softWrap = false)
+}
+
+@Composable
+fun Badge(text: String, color: Color) {
+    Text(
+        text, color = color, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, softWrap = false,
+        modifier = Modifier.background(color.copy(alpha = 0.13f), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
+    )
+}
+
+@Composable
+fun StatusBadge(status: JobStatus) = Badge(status.label, statusColor(status))
+
+@Composable
+fun SectionTitle(text: String, action: (@Composable () -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        action?.invoke()
+    }
+}
+
+@Composable
+fun Hint(text: String, modifier: Modifier = Modifier) {
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
+}
+
+@Composable
+fun Panel(onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        content = content,
+    )
+}
+
+/** 세로 스크롤 화면의 공통 틀. 입력 화면에서는 키보드에 가리지 않게 한다. */
+@Composable
+fun Page(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        content()
+        Spacer(Modifier.height(88.dp))
+    }
+}
+
+@Composable
+fun <T> Picker(label: String, selected: T?, options: List<T>, text: (T) -> String, empty: String = "선택할 항목이 없습니다", placeholder: String = "선택", onPick: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(4.dp))
+        Box {
+            OutlinedButton(
+                onClick = { open = true }, enabled = options.isNotEmpty(), shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            ) {
+                Text(selected?.let(text) ?: if (options.isEmpty()) empty else placeholder, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                options.forEach { o ->
+                    DropdownMenuItem(text = { Text(text(o), maxLines = 2, overflow = TextOverflow.Ellipsis) }, onClick = { open = false; onPick(o) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DateField(label: String, date: LocalDate, onPick: (LocalDate) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(4.dp))
+        OutlinedButton(onClick = { open = true }, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+            Text(date.toString(), modifier = Modifier.weight(1f))
+            Icon(Icons.Filled.DateRange, contentDescription = null)
+        }
+    }
+    if (open) {
+        // 달력 위젯은 UTC 기준 밀리초를 쓴다.
+        val state = rememberDatePickerState(initialSelectedDateMillis = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+        DatePickerDialog(
+            onDismissRequest = { open = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { onPick(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
+                    open = false
+                }) { Text("확인") }
+            },
+            dismissButton = { TextButton(onClick = { open = false }) { Text("취소") } },
+        ) { DatePicker(state = state) }
+    }
+}
+
+@Composable
+fun Field(label: String, value: String, onChange: (String) -> Unit, lines: Int = 1) {
+    OutlinedTextField(value = value, onValueChange = onChange, label = { Text(label) }, minLines = lines,
+        shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth())
+}
+
+@Composable
+fun Choice(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        labels.forEachIndexed { i, l -> FilterChip(selected = i == selected, onClick = { onSelect(i) }, label = { Text(l) }) }
+    }
+}
+
+@Composable
+fun SaveButton(text: String, enabled: Boolean, onClick: () -> Unit) {
+    Button(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 52.dp)) { Text(text) }
+}
+
+@Composable
+fun Confirm(title: String, confirm: String, onDismiss: () -> Unit, onConfirm: () -> Unit, enabled: Boolean = true, body: @Composable ColumnScope.() -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp), content = body) },
+        confirmButton = { TextButton(onClick = onConfirm, enabled = enabled) { Text(confirm) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
+}
+
+/** 완료·진행·지연·대기의 비율을 한 줄로 보여준다. */
+@Composable
+fun ProgressBar(p: Progress, height: Int = 10) {
+    Row(Modifier.fillMaxWidth().height(height.dp).clip(RoundedCornerShape(5.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+        listOf(JobStatus.DONE to p.done, JobStatus.ACTIVE to p.active, JobStatus.LATE to p.late).forEach { (status, n) ->
+            if (n > 0) Box(Modifier.weight(n.toFloat()).fillMaxHeight().background(statusColor(status)))
+        }
+        if (p.waiting > 0) Box(Modifier.weight(p.waiting.toFloat()))
+    }
+}
+
+@Composable
+fun JobRow(s: Snapshot, job: Job, today: LocalDate, showProject: Boolean = false, onClick: () -> Unit) {
+    Panel(onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CodeText(job.code)
+            StatusBadge(Rules.status(s, job, today))
+            Spacer(Modifier.weight(1f))
+            Hint(if (job.done) "~${job.due}" else "~${job.due}  ${dDay(job.due, today)}")
+        }
+        Text(job.what, style = MaterialTheme.typography.bodyLarge)
+        if (showProject) s.project(job.projectId)?.let { Hint("${it.code} ${it.name}") }
+        if (Rules.dueConflict(s, job)) Text("이전 Job의 기한이 이 Job보다 늦습니다", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+fun IssueRow(s: Snapshot, issue: Issue, today: LocalDate, onClick: () -> Unit) {
+    val w = Rules.warning(issue, today)
+    Panel(onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CodeText(issue.code)
+            Badge(issue.stage.label, statusColor(if (issue.stage == IssueStage.CLOSED) JobStatus.DONE else JobStatus.ACTIVE))
+            if (w != null && s.projectOf(issue)?.deletedAt == null) Badge("경고 ${w.type.label} ${w.days}일째", MaterialTheme.colorScheme.error)
+        }
+        Text(issue.problem, style = MaterialTheme.typography.bodyLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        s.job(issue.jobId)?.let { j -> Hint("${s.project(j.projectId)?.name.orEmpty()} > ${j.code} ${j.what}") }
+    }
+}
+
+@Composable
+fun LogRow(s: Snapshot, log: LogEntry, onClick: () -> Unit) {
+    Panel(onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CodeText(log.code)
+            if (!log.linked) Badge("미연결", MaterialTheme.colorScheme.secondary)
+            if (s.job(log.jobId)?.completedLogId == log.id) Badge("Job 완료", statusColor(JobStatus.DONE))
+            Spacer(Modifier.weight(1f))
+            Hint(log.date.toString())
+        }
+        Text(log.text, style = MaterialTheme.typography.bodyLarge, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        linkText(s, log)?.let { Hint(it) }
+    }
+}
+
+fun linkText(s: Snapshot, log: LogEntry): String? {
+    val project = s.projectOf(log)?.name ?: return null
+    val target = s.job(log.jobId)?.let { "${it.code} ${it.what}" } ?: s.issue(log.issueId)?.let { "${it.code} ${it.problem}" }
+    return "$project > $target"
+}
