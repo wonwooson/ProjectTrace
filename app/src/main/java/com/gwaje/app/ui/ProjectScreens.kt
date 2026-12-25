@@ -211,7 +211,7 @@ private fun GoalRow(g: Goal, note: String?, action: @Composable () -> Unit) = Pa
     }
 }
 
-// ---------- 일정 ----------
+/** 이전/이후 관계를 설정한다. 관계가 없는 Job 끼리는 병행이다. */
 @Composable
 private fun ScheduleSection(vm: AppViewModel, project: Project, readOnly: Boolean) {
     val s = vm.data
