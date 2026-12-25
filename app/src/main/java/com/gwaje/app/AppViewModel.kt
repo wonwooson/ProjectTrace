@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
-enum class Tab(val label: String) { HOME("홈"), STATUS("현황"), PROJECTS("과제"), ISSUES("이슈"), LOGS("로그") }
+enum class Tab(val label: String) { HOME("홈"), STATUS("현황"), ISSUES("이슈"), LOGS("로그") }
 enum class StatusView(val label: String) { SUMMARY("요약"), TIMELINE("타임라인"), FLOW("흐름도"), BOARD("보드") }
 
 sealed interface Screen {

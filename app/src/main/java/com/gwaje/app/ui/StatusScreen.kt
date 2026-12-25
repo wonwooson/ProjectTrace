@@ -40,7 +40,7 @@ fun StatusScreen(vm: AppViewModel) {
         Row(Modifier.horizontalScroll(rememberScrollState())) {
             Choice(StatusView.entries.map { it.label }, vm.statusView.ordinal) { vm.statusView = StatusView.entries[it] }
         }
-        if (shown.isEmpty()) Hint("등록된 과제가 없습니다. 과제 탭에서 등록하세요.")
+        if (shown.isEmpty()) Hint("등록된 과제가 없습니다. 홈의 ＋ 버튼으로 등록하세요.")
         else when (vm.statusView) {
             StatusView.SUMMARY -> shown.forEach { SummaryCard(vm, it, showGoals = shown.size == 1) }
             StatusView.TIMELINE -> TimelineView(vm, shown)
@@ -292,7 +292,7 @@ fun BoardView(vm: AppViewModel, projects: List<Project>) {
 }
 
 @Composable
-private fun CompactJobRow(vm: AppViewModel, j: Job, project: String?, showStatus: Boolean = true) {
+fun CompactJobRow(vm: AppViewModel, j: Job, project: String?, showStatus: Boolean = true, showConflict: Boolean = false) {
     val st = Rules.status(vm.data, j, vm.today)
     Panel({ vm.push(Screen.JobDetail(j.id)) }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -302,5 +302,6 @@ private fun CompactJobRow(vm: AppViewModel, j: Job, project: String?, showStatus
                 color = if (st == JobStatus.LATE) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         }
         project?.let { Hint(it) }
+        if (showConflict && Rules.dueConflict(vm.data, j)) Text("이전 Job의 기한이 이 Job보다 늦습니다", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     }
 }

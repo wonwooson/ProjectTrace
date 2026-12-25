@@ -169,6 +169,13 @@ object Rules {
         )
     )
 
+    /** 남은 Job 은 지연, 진행, 대기 순서로 기한이 빠른 것부터, 끝난 Job 은 최근에 끝낸 것부터. */
+    fun workOrder(s: Snapshot, jobs: List<Job>, today: LocalDate): Pair<List<Job>, List<Job>> {
+        val rank = listOf(JobStatus.LATE, JobStatus.ACTIVE, JobStatus.WAITING)
+        val (done, open) = jobs.partition { it.done }
+        return open.sortedWith(compareBy({ rank.indexOf(status(s, it, today)) }, { it.due }, { it.id })) to done.sortedByDescending { it.completedAt }
+    }
+
     /** 흐름도에 그릴 Job 과, 이 목록 안에 선후 관계가 없는 Job. */
     fun splitLinked(jobs: List<Job>, links: List<JobLink>): Pair<List<Job>, List<Job>> {
         val ids = jobs.map { it.id }.toSet()

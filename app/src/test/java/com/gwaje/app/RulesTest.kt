@@ -102,6 +102,19 @@ class RulesTest {
     private fun log(id: Long, job: Long?, canceled: Boolean = false) =
         LogEntry(id, "log$id", today, 0, job, null, if (canceled) gone else null)
 
+    @Test fun openJobsComeByUrgencyAndDoneJobsAreSeparate() {
+        val s = snap(
+            listOf(
+                job(1, today, today.minusDays(4)), job(2, today.plusDays(5)), job(3, today.plusDays(1)),
+                job(4, today.minusDays(2)), job(5, today.plusDays(2)), job(6, today, today.minusDays(1)),
+            ),
+            listOf(JobLink(2, 3)),
+        )
+        val (open, done) = Rules.workOrder(s, s.jobsOf(1), today)
+        assertEquals("지연, 진행(기한순), 대기 순서", listOf(4L, 5L, 2L, 3L), open.map { it.id })
+        assertEquals("최근에 끝낸 것부터", listOf(6L, 1L), done.map { it.id })
+    }
+
     @Test fun canceledJobLeavesProgress() {
         val s = snap(listOf(job(1, today, today), job(2, today.minusDays(3)).copy(canceledAt = gone)))
         val p = Rules.progress(s, s.jobsOf(1), today)

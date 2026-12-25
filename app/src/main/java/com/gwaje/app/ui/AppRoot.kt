@@ -12,7 +12,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Edit
@@ -53,7 +52,7 @@ fun AppRoot(vm: AppViewModel) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(title(screen, vm.tab), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(title(vm, screen), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     if (top != null) IconButton(onClick = { vm.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
                 },
@@ -73,7 +72,6 @@ fun AppRoot(vm: AppViewModel) {
                                 when (t) {
                                     Tab.HOME -> Icons.Filled.Home
                                     Tab.STATUS -> Icons.Filled.DateRange
-                                    Tab.PROJECTS -> Icons.AutoMirrored.Filled.List
                                     Tab.ISSUES -> Icons.Filled.Warning
                                     Tab.LOGS -> Icons.Filled.Edit
                                 }, contentDescription = null
@@ -99,7 +97,6 @@ fun AppRoot(vm: AppViewModel) {
                     null -> when (vm.tab) {
                         Tab.HOME -> HomeScreen(vm)
                         Tab.STATUS -> StatusScreen(vm)
-                        Tab.PROJECTS -> ProjectListScreen(vm)
                         Tab.ISSUES -> IssueListScreen(vm)
                         Tab.LOGS -> LogListScreen(vm)
                     }
@@ -146,9 +143,9 @@ fun AppRoot(vm: AppViewModel) {
     }
 }
 
-private fun title(screen: Screen?, tab: Tab): String = when (screen) {
-    null -> if (tab == Tab.HOME) "과제관리" else tab.label
-    is Screen.ProjectDetail -> "과제"
+private fun title(vm: AppViewModel, screen: Screen?): String = when (screen) {
+    null -> if (vm.tab == Tab.HOME) "과제관리" else vm.tab.label
+    is Screen.ProjectDetail -> vm.data.project(screen.id)?.name ?: "과제"
     is Screen.JobDetail -> "Job"
     is Screen.IssueDetail -> "이슈"
     is Screen.LogDetail -> "로그"

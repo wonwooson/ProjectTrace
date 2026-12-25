@@ -68,7 +68,7 @@ fun JobDetailScreen(vm: AppViewModel, id: Long) {
                     "목록과 계산에서 빠지고 기록은 남습니다. 나중에 되돌릴 수 있습니다.",
                     "이 Job의 이슈 ${issues.size}개도 목록과 경고에서 빠집니다.".takeIf { issues.isNotEmpty() },
                     "더 이상 이 Job을 기다리지 않는 Job: ${jobNames(succs)}".takeIf { succs.isNotEmpty() },
-                    "앞뒤 Job은 자동으로 연결하지 않습니다. 필요하면 과제의 일정에서 연결하세요.".takeIf { preds.isNotEmpty() && succs.isNotEmpty() },
+                    "앞뒤 Job은 자동으로 연결하지 않습니다. 필요하면 과제의 선후 관계에서 연결하세요.".takeIf { preds.isNotEmpty() && succs.isNotEmpty() },
                 ).joinToString("\n"))
             }
         }
@@ -119,7 +119,7 @@ fun NewJobScreen(vm: AppViewModel, initialProject: Long?) {
             Hint(
                 (if (preds.isEmpty()) "다른 Job을 기다리지 않고 시작합니다." else "${jobNames(preds)} 완료 후 시작합니다.") +
                     (if (together.isEmpty()) "" else " ${jobNames(together)}도 같은 때에 시작할 수 있습니다.") +
-                    " 나중에 과제의 일정에서 바꿀 수 있습니다."
+                    " 나중에 과제의 선후 관계에서 바꿀 수 있습니다."
             )
             preds.filter { !it.done && it.due.isAfter(due) }.forEach { Text("'${it.what.brief()}'의 기한(${it.due})이 이 Job보다 늦습니다.", color = MaterialTheme.colorScheme.error) }
         }
