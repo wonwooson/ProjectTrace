@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.gwaje.app.data.Repo
 import com.gwaje.app.data.RuleException
+import com.gwaje.app.domain.Bucket
 import com.gwaje.app.domain.Snapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -28,6 +29,8 @@ sealed interface Screen {
     data class NewIssue(val projectId: Long?, val jobId: Long?) : Screen
     data class NewLog(val projectId: Long?, val jobId: Long?, val issueId: Long?, val complete: Boolean) : Screen
     data class Goals(val projectId: Long) : Screen
+    /** null 이면 끝낸 것을 포함한 오늘 목표 전체. */
+    data class Tasks(val bucket: Bucket?) : Screen
     data object ManageProjects : Screen
     data object History : Screen
     data object BackupRestore : Screen

@@ -20,6 +20,6 @@
 JDK 17 또는 21과 Android SDK 36이 필요하다. Windows에서는 `.\gradlew.bat`을 쓴다.
 
 ```bash
-./gradlew testDebugUnitTest   # RulesTest, RepoTest, LifecycleTest, UpgradeTest
+./gradlew testDebugUnitTest   # RulesTest, RepoTest, LifecycleTest, HomeTest, UpgradeTest
 ./gradlew assembleDebug       # app/build/outputs/apk/debug/app-debug.apk
 ```

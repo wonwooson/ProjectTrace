@@ -1,64 +1,114 @@
 package com.gwaje.app.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.gwaje.app.AppViewModel
 import com.gwaje.app.Screen
-import com.gwaje.app.Tab
 import com.gwaje.app.domain.*
-
-private const val SOON_DAYS = 7L
 
 @Composable
 fun HomeScreen(vm: AppViewModel) {
     val s = vm.data
-    val today = vm.today
-    val warnings = Rules.warnings(s, today)
-    val open = s.activeProjects.flatMap { s.jobsOf(it.id) }.filter { !it.done }.sortedBy { it.due }
-    val urgent = open.filter { !it.due.isAfter(today.plusDays(SOON_DAYS)) }
-    val unlinked = s.activeLogs.filter { !it.linked }
+    val home = remember(s, vm.today) { Rules.home(s, vm.today) }
+    val left = home.open(Bucket.TODAY).size
+    val done = home.goals.count { it.done }
 
     Page {
         if (s.activeProjects.isEmpty()) {
             Panel {
                 Text("첫 과제를 등록하세요", style = MaterialTheme.typography.titleMedium)
-                Hint("과제 > 달성목표 > Job 순서로 만들면 이 화면에 경고와 마감이 모입니다. 로그는 과제 없이도 바로 쓸 수 있습니다.")
+                Hint("과제 > 달성목표 > Job 순서로 만들면 이 화면에 할 일과 마감이 모입니다. 로그는 과제 없이도 바로 쓸 수 있습니다.")
                 Button(onClick = { vm.push(Screen.NewProject) }, shape = RoundedCornerShape(8.dp)) { Text("과제 등록") }
             }
         }
-        if (warnings.isNotEmpty()) {
-            SectionTitle("경고 ${warnings.size}")
-            warnings.forEach { w -> IssueRow(s, w.issue, today) { vm.push(Screen.IssueDetail(w.issue.id)) } }
-        }
-        if (s.activeProjects.isNotEmpty()) {
-            SectionTitle("진행 현황") {
-                TextButton(onClick = { vm.statusProject = null; vm.tab = Tab.STATUS }) { Text("현황 보기") }
-            }
-            Panel {
-                s.activeProjects.forEach { p ->
-                    val g = Rules.progress(s, s.jobsOf(p.id), today)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(p.name, maxLines = 1, modifier = Modifier.weight(1f))
-                        Text(if (g.total == 0) "Job 없음" else "${g.percent}%", fontWeight = FontWeight.SemiBold)
-                    }
-                    ProgressBar(g, 8)
-                    Spacer(Modifier.height(4.dp))
+        Panel({ vm.push(Screen.Tasks(Bucket.TODAY)) }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(Bucket.TODAY.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Hint("${vm.today}")
                 }
+                Text("$left", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
             }
-            SectionTitle("지연·${SOON_DAYS}일 이내 마감 ${urgent.size}")
-            if (urgent.isEmpty()) Hint("급한 Job이 없습니다.")
-            urgent.forEach { j -> JobRow(s, j, today, showProject = true) { vm.push(Screen.JobDetail(j.id)) } }
         }
-        if (unlinked.isNotEmpty()) {
-            SectionTitle("미연결 로그 ${unlinked.size}")
-            unlinked.take(3).forEach { l -> LogRow(s, l) { vm.push(Screen.LogDetail(l.id)) } }
-            if (unlinked.size > 3) TextButton(onClick = { vm.tab = Tab.LOGS }) { Text("로그에서 모두 보기") }
+        SectionTitle("마감 임박")
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(Bucket.LATE, Bucket.WEEK, Bucket.MONTH).forEach { b ->
+                CountTile(b.label, home.open(b).size, b == Bucket.LATE, Modifier.weight(1f)) { vm.push(Screen.Tasks(b)) }
+            }
         }
+        SectionTitle("오늘 목표 진행률")
+        Panel({ vm.push(Screen.Tasks(null)) }) {
+            Text(if (home.goals.isEmpty()) "오늘 목표가 없습니다" else "$done/${home.goals.size} 완료", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            LinearProgressIndicator(
+                progress = { if (home.goals.isEmpty()) 0f else done.toFloat() / home.goals.size },
+                modifier = Modifier.fillMaxWidth().height(10.dp), color = statusColor(JobStatus.DONE),
+                trackColor = MaterialTheme.colorScheme.surfaceVariant, drawStopIndicator = {},
+            )
+        }
+    }
+}
+
+@Composable
+private fun CountTile(label: String, count: Int, late: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier.fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow).clickable(onClick = onClick).padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelLarge)
+        // 지연이 있을 때만 빨간 뱃지로 채운다.
+        val alert = late && count > 0
+        Text(
+            "$count", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
+            color = if (alert) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.background(if (alert) MaterialTheme.colorScheme.error else Color.Transparent, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 2.dp),
+        )
+    }
+}
+
+/** 홈의 숫자를 눌렀을 때 나오는 업무 목록. */
+@Composable
+fun TaskListScreen(vm: AppViewModel, bucket: Bucket?) {
+    val home = remember(vm.data, vm.today) { Rules.home(vm.data, vm.today) }
+    val list = if (bucket == null) home.goals else home.open(bucket)
+    Page {
+        if (list.isEmpty()) Hint(when (bucket) {
+            null, Bucket.TODAY -> "오늘 목표로 남은 업무가 없습니다. 1주 이내나 1달 이내의 업무를 열어 오늘 목표로 정할 수 있습니다."
+            else -> "해당하는 업무가 없습니다."
+        })
+        list.forEach { t -> TaskRow(vm, t) }
+    }
+}
+
+@Composable
+private fun TaskRow(vm: AppViewModel, t: Task) {
+    val s = vm.data
+    val job = when (t.kind) {
+        Kind.JOB -> s.job(t.id)
+        Kind.ISSUE -> s.job(s.issue(t.id)?.jobId)
+        else -> s.log(t.id)?.let { l -> s.job(l.jobId) ?: s.job(s.issue(l.issueId)?.jobId) }
+    }
+    val late = !t.done && t.due.isBefore(vm.today)
+    Panel({ vm.push(when (t.kind) { Kind.JOB -> Screen.JobDetail(t.id); Kind.ISSUE -> Screen.IssueDetail(t.id); else -> Screen.LogDetail(t.id) }) }) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CodeText(t.code)
+            Hint(if (t.kind == Kind.ISSUE && !t.done) "이슈 ${s.issue(t.id)!!.stage.label}" else t.kind.label)
+            if (t.done) Badge("완료", statusColor(JobStatus.DONE))
+            if (t.missed) Badge("목표 미완료", MaterialTheme.colorScheme.error)
+            Spacer(Modifier.weight(1f))
+            Text(if (t.done) "~${t.due}" else dDay(t.due, vm.today), color = if (late) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text(t.text, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Hint(listOfNotNull(s.project(job?.projectId)?.name, job?.takeIf { t.kind != Kind.JOB }?.let { "${it.code} ${it.what}" }).joinToString(" > ").ifEmpty { "미연결" })
     }
 }

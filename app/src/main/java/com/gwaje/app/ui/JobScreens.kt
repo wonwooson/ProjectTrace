@@ -43,6 +43,8 @@ fun JobDetailScreen(vm: AppViewModel, id: Long) {
             }
         }
 
+        TargetButton(vm, Kind.JOB, id)
+
         val preds = s.predsOf(id); val succs = s.succsOf(id)
         SectionTitle("선후 관계")
         if (preds.isEmpty() && succs.isEmpty()) Hint("설정된 관계가 없습니다. 다른 Job과 병행할 수 있습니다.")
@@ -82,17 +84,7 @@ fun JobDetailScreen(vm: AppViewModel, id: Long) {
         ) { r -> vm.save<Unit>("완료를 되돌렸습니다.", { undoing = false }) { it.undoComplete(id, r) } }
     }
 
-    if (changing) {
-        var due by rememberSaveable { mutableStateOf(job.due) }
-        var reason by rememberSaveable { mutableStateOf("") }
-        Confirm("기한 변경", "변경", { changing = false }, enabled = reason.isNotBlank() && due != job.due && !vm.busy, onConfirm = {
-            vm.save<Unit>("기한을 변경했습니다.", { changing = false }) { it.changeDue(id, due, reason) }
-        }) {
-            Hint("현재 기한 ${job.due}")
-            DateField("새 기한", due) { due = it }
-            Field("변경 사유 (필수)", reason, { reason = it }, lines = 2)
-        }
-    }
+    if (changing) DueDialog(vm, job.due, { changing = false }) { r, due, reason -> r.changeDue(id, due, reason) }
 }
 
 @Composable

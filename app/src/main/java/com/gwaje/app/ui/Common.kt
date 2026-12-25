@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.gwaje.app.AppViewModel
+import com.gwaje.app.data.Repo
 import com.gwaje.app.domain.*
 import java.time.Instant
 import java.time.LocalDate
@@ -248,6 +249,36 @@ fun LockHint(s: Snapshot, job: Job, self: Boolean = false) {
     Hint(text)
 }
 
+/** 기한을 바꾸는 창. 기한이 없던 로그에 처음 넣을 때만 사유를 받지 않는다. */
+@Composable
+fun DueDialog(vm: AppViewModel, current: LocalDate?, onDismiss: () -> Unit, change: (Repo, LocalDate, String) -> Unit) {
+    var due by rememberSaveable { mutableStateOf(current ?: vm.today) }
+    var reason by rememberSaveable { mutableStateOf("") }
+    val first = current == null
+    Confirm(if (first) "기한 넣기" else "기한 변경", if (first) "저장" else "변경", onDismiss,
+        enabled = (first || reason.isNotBlank()) && due != current && !vm.busy,
+        onConfirm = { vm.save<Unit>(if (first) "기한을 넣었습니다." else "기한을 변경했습니다.", { onDismiss() }) { change(it, due, reason) } },
+    ) {
+        if (!first) Hint("현재 기한 $current")
+        DateField("새 기한", due) { due = it }
+        if (!first) Field("변경 사유 (필수)", reason, { reason = it }, lines = 2)
+    }
+}
+
+/** 오늘 목표로 정하거나 빼는 버튼. 끝났거나 조회만 할 수 있는 항목에는 나오지 않는다. */
+@Composable
+fun TargetButton(vm: AppViewModel, kind: Kind, id: Long) {
+    val task = Rules.openTasks(vm.data, vm.today).firstOrNull { it.kind == kind && it.id == id } ?: return
+    when {
+        task.due == vm.today -> Hint("오늘 마감이라 오늘 목표에 들어 있습니다.")
+        task.chosen -> OutlinedButton(onClick = { vm.save<Unit>("오늘 목표에서 뺐습니다.") { it.clearTarget(kind, id) } }, enabled = !vm.busy, shape = RoundedCornerShape(8.dp)) { Text("오늘 목표에서 빼기") }
+        else -> {
+            if (task.missed) Text("이전 날의 목표를 끝내지 못해 지연에 있습니다.", color = MaterialTheme.colorScheme.error)
+            OutlinedButton(onClick = { vm.save<Unit>("오늘 목표로 정했습니다.") { it.setTarget(kind, id) } }, enabled = !vm.busy, shape = RoundedCornerShape(8.dp)) { Text("오늘 목표로 설정") }
+        }
+    }
+}
+
 @Composable
 fun CanceledBadge() = Badge("취소됨", MaterialTheme.colorScheme.onSurfaceVariant)
 
@@ -299,8 +330,9 @@ fun LogRow(s: Snapshot, log: LogEntry, onClick: () -> Unit) {
             if (log.canceled) CanceledBadge()
             if (!log.linked) Badge("미연결", MaterialTheme.colorScheme.secondary)
             if (s.job(log.jobId)?.completedLogId == log.id) Badge("Job 완료", statusColor(JobStatus.DONE))
+            if (log.due != null && !log.canceled) Badge(if (log.done) "완료" else "할 일", statusColor(if (log.done) JobStatus.DONE else JobStatus.ACTIVE))
             Spacer(Modifier.weight(1f))
-            Hint(log.date.toString())
+            Hint(log.due?.let { "~$it" } ?: log.date.toString())
         }
         Text(log.text, style = MaterialTheme.typography.bodyLarge, maxLines = 4, overflow = TextOverflow.Ellipsis)
         linkText(s, log)?.let { Hint(it) }

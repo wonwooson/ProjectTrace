@@ -34,6 +34,7 @@ fun IssueDetailScreen(vm: AppViewModel, id: Long) {
     val issue = s.issue(id) ?: return
     val job = s.job(issue.jobId) ?: return
     val readOnly = s.locked(issue)
+    var changing by rememberSaveable { mutableStateOf(false) }
     val w = if (readOnly) null else Rules.warning(issue, vm.today)
 
     Page {
@@ -42,15 +43,25 @@ fun IssueDetailScreen(vm: AppViewModel, id: Long) {
         LockHint(s, job)
         if (w != null) Badge("경고: ${w.type.label} ${w.days}일째", MaterialTheme.colorScheme.error)
 
+        issue.due?.let { due ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${if (issue.stage == IssueStage.PROBLEM) "조치" else "확인"} 기한 $due")
+                if (!issue.canceled) Hint(dDay(due, vm.today))
+                Spacer(Modifier.weight(1f))
+                if (!readOnly) TextButton(onClick = { changing = true }) { Text("기한 변경") }
+            }
+        }
+        TargetButton(vm, Kind.ISSUE, id)
+
         SectionTitle("1. 문제점")
         Panel {
             Text(issue.problem)
             Hint("등록 ${issue.createdAt.formatTime()}")
         }
-        StageEditor(vm, "2. 조치", issue.actionText, issue.actionDoneAt, "조치 완료", !readOnly, "문제점 등록 후 ${ACTION_LIMIT_DAYS}일 이내") { t, d ->
+        StageEditor(vm, "2. 조치", issue.actionText, issue.actionDoneAt, "조치 완료", !readOnly, "기한 ${issue.actionDueDate}") { t, d ->
             vm.save<Unit>("조치를 저장했습니다.") { it.saveAction(id, t, d) }
         }
-        StageEditor(vm, "3. 확인", issue.checkText, issue.checkDoneAt, "확인 완료", !readOnly, "조치 완료 후 ${CHECK_LIMIT_DAYS}일 이내") { t, d ->
+        StageEditor(vm, "3. 확인", issue.checkText, issue.checkDoneAt, "확인 완료", !readOnly, issue.checkDueDate?.let { "기한 $it" } ?: "조치 완료 후 ${CHECK_LIMIT_DAYS}일 이내") { t, d ->
             vm.save<Unit>("확인을 저장했습니다.") { it.saveCheck(id, t, d) }
         }
 
@@ -63,6 +74,7 @@ fun IssueDetailScreen(vm: AppViewModel, id: Long) {
             if (!s.locked(job)) CancelButton(vm, Kind.ISSUE, id, issue.canceled)
         }
     }
+    issue.due?.let { due -> if (changing) DueDialog(vm, due, { changing = false }) { r, d, reason -> r.changeIssueDue(id, d, reason) } }
 }
 
 @Composable

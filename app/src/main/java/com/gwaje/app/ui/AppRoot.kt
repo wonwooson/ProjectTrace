@@ -109,6 +109,7 @@ fun AppRoot(vm: AppViewModel) {
                     is Screen.NewIssue -> NewIssueScreen(vm, screen.projectId, screen.jobId)
                     is Screen.NewLog -> NewLogScreen(vm, screen)
                     is Screen.Goals -> GoalsScreen(vm, screen.projectId)
+                    is Screen.Tasks -> TaskListScreen(vm, screen.bucket)
                     is Screen.ManageProjects -> ManageProjectsScreen(vm)
                     is Screen.History -> HistoryScreen(vm)
                     is Screen.BackupRestore -> BackupScreen(vm)
@@ -153,6 +154,7 @@ private fun title(screen: Screen?, tab: Tab): String = when (screen) {
     is Screen.NewIssue -> "이슈 등록"
     is Screen.NewLog -> "로그 등록"
     is Screen.Goals -> "목표 관리"
+    is Screen.Tasks -> screen.bucket?.label ?: "오늘 목표"
     is Screen.ManageProjects -> "과제 관리"
     is Screen.History -> "이력 관리"
     is Screen.BackupRestore -> "백업과 복원"

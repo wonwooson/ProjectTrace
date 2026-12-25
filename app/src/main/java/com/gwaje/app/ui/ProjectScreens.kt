@@ -121,7 +121,8 @@ private fun ProjectStateButton(vm: AppViewModel, p: Project) {
             if (asking) {
                 val check = Rules.closeCheck(s, p.id)
                 val stopped = check.kind == CloseKind.STOPPED
-                val left = listOfNotNull("Job ${check.openJobs}개".takeIf { check.openJobs > 0 }, "이슈 ${check.openIssues}개".takeIf { check.openIssues > 0 })
+                val left = listOfNotNull("Job ${check.openJobs}개".takeIf { check.openJobs > 0 }, "이슈 ${check.openIssues}개".takeIf { check.openIssues > 0 },
+                    "할 일 로그 ${check.openLogs}개".takeIf { check.openLogs > 0 })
                 ReasonDialog(
                     "${p.code} 과제를 마칠까요?", "마치기",
                     p.name + "\n" + when {

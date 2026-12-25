@@ -59,17 +59,27 @@ fun NewLogScreen(vm: AppViewModel, init: Screen.NewLog) {
     var issueId by rememberSaveable { mutableStateOf(init.issueId) }
     var complete by rememberSaveable { mutableStateOf(init.complete) }
     var confirming by rememberSaveable { mutableStateOf(false) }
+    var hasDue by rememberSaveable { mutableStateOf(false) }
+    var due by rememberSaveable { mutableStateOf(vm.today) }
     val job = s.job(jobId)
     val completing = complete && job != null && !job.done
     val save = {
         vm.save<Long>(if (completing) "로그를 등록하고 Job을 완료했습니다." else "로그를 등록했습니다.", { confirming = false; vm.pop() }) {
-            it.addLog(text, date, jobId, issueId, completing)
+            it.addLog(text, date, jobId, issueId, completing, due.takeIf { hasDue && !completing })
         }
     }
 
     Page {
-        Field("오늘 한 일", text, { text = it }, lines = 5)
+        Field("한 일 또는 할 일", text, { text = it }, lines = 5)
         DateField("날짜", date) { date = it }
+        // Job 을 완료하는 로그는 이미 한 일이므로 기한을 받지 않는다.
+        if (!completing) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("기한이 있는 할 일", modifier = Modifier.weight(1f))
+                Switch(checked = hasDue, onCheckedChange = { hasDue = it })
+            }
+            if (hasDue) DateField("기한", due) { due = it }
+        }
         SectionTitle("연결 (나중에 해도 됩니다)") {
             if (projectId != null) TextButton(onClick = { projectId = null; jobId = null; issueId = null; complete = false }) { Text("연결 안 함") }
         }
@@ -105,6 +115,8 @@ fun LogDetailScreen(vm: AppViewModel, id: Long) {
     val parentLocked = s.job(log.jobId)?.let { s.locked(it) } == true || s.issue(log.issueId)?.let { s.locked(it) } == true
     val completedBy = s.job(log.jobId)?.completedLogId == id
     var linking by rememberSaveable { mutableStateOf(false) }
+    var changing by rememberSaveable { mutableStateOf(false) }
+    var undoing by rememberSaveable { mutableStateOf(false) }
     Page {
         Hint("${log.date}, 등록 ${log.createdAt.formatTime()}")
         if (log.canceled) CanceledBadge()
@@ -112,6 +124,16 @@ fun LogDetailScreen(vm: AppViewModel, id: Long) {
         if (logIssue?.canceled == true) Hint("취소한 이슈에 속해 조회만 할 수 있습니다. 먼저 되돌릴 항목: ${logIssue.code}")
         (s.job(log.jobId) ?: s.job(logIssue?.jobId))?.let { LockHint(s, it) }
         Text(log.text, style = MaterialTheme.typography.bodyLarge)
+        if (log.due != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("기한 ${log.due}")
+            Hint(log.doneAt?.let { "${it.formatTime()} 완료" } ?: if (log.canceled) "" else dDay(log.due, vm.today))
+            Spacer(Modifier.weight(1f))
+            if (!readOnly && !log.done) TextButton(onClick = { changing = true }) { Text("기한 변경") }
+        } else if (!readOnly && !completedBy) TextButton(onClick = { changing = true }) { Text("기한 넣기") }
+        if (log.due != null && !log.done && !readOnly) {
+            Button(onClick = { vm.save<Unit>("완료했습니다.") { it.completeLog(id) } }, enabled = !vm.busy, shape = RoundedCornerShape(8.dp)) { Text("완료") }
+            TargetButton(vm, Kind.LOG, id)
+        }
         SectionTitle("연결")
         Text(linkText(s, log) ?: "연결되지 않았습니다.")
         if (completedBy) Hint("이 로그로 Job을 완료했기 때문에 연결을 바꿀 수 없습니다.")
@@ -133,7 +155,14 @@ fun LogDetailScreen(vm: AppViewModel, id: Long) {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!parentLocked && !completedBy) CancelButton(vm, Kind.LOG, id, log.canceled)
+            if (!parentLocked && !completedBy) {
+                if (log.done && !log.canceled) TextButton(onClick = { undoing = true }) { Text("완료 되돌리기", color = MaterialTheme.colorScheme.error) }
+                else CancelButton(vm, Kind.LOG, id, log.canceled)
+            }
         }
+    }
+    if (changing) DueDialog(vm, log.due, { changing = false }) { r, d, reason -> r.changeLogDue(id, d, reason) }
+    if (undoing) ReasonDialog("${log.code} 완료를 되돌릴까요?", "완료 되돌리기", "다시 할 일로 표시됩니다.", true, vm.busy, { undoing = false }) { r ->
+        vm.save<Unit>("완료를 되돌렸습니다.", { undoing = false }) { it.undoLog(id, r) }
     }
 }
