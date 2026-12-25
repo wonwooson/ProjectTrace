@@ -91,16 +91,19 @@ private fun StageEditor(vm: AppViewModel, title: String, saved: String, doneAt: 
 }
 
 @Composable
-fun NewIssueScreen(vm: AppViewModel, initialProject: Long?, initialJob: Long?) {
+fun NewIssueScreen(vm: AppViewModel, init: Screen.NewIssue) {
     val s = vm.data
-    var projectId by rememberSaveable { mutableStateOf(initialProject) }
-    var jobId by rememberSaveable { mutableStateOf(initialJob) }
+    var projectId by rememberSaveable { mutableStateOf(init.projectId) }
+    var jobId by rememberSaveable { mutableStateOf(init.jobId) }
+    // 목표 화면에서 열었으면 과제를 바꾸기 전까지 그 목표의 Job 만 보여준다.
+    val goal = s.goal(init.goalId)?.takeIf { it.projectId == projectId }
     var problem by rememberSaveable { mutableStateOf("") }
     Page {
         Picker("과제", s.project(projectId), s.activeProjects, { it.name }, "먼저 과제를 등록하세요") {
             if (projectId != it.id) { projectId = it.id; jobId = null }
         }
-        Picker("Job", s.job(jobId), projectId?.let { s.jobsOf(it) }.orEmpty(), { it.what }, if (projectId == null) "과제를 먼저 선택하세요" else "과제에 Job을 먼저 등록하세요") { jobId = it.id }
+        goal?.let { Hint("달성목표: ${it.text}") }
+        Picker("Job", s.job(jobId), goal?.let { s.jobsOfGoal(it.id) } ?: projectId?.let { s.jobsOf(it) }.orEmpty(), { it.what }, if (projectId == null) "과제를 먼저 선택하세요" else "Job을 먼저 등록하세요") { jobId = it.id }
         Field("문제점", problem, { problem = it }, lines = 4)
         Hint("문제점은 등록 후 고칠 수 없습니다. 조치와 확인은 언제든지 편집할 수 있습니다.")
         SaveButton("이슈 등록", jobId != null && problem.isNotBlank() && !vm.busy) {

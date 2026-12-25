@@ -17,8 +17,8 @@ enum class WarningType(val label: String) { ACTION("조치 지연"), CHECK("확�
 /** [days] 는 등록이나 조치부터 지난 날, [late] 는 기한을 넘긴 날. */
 data class IssueWarning(val issue: Issue, val type: WarningType, val days: Long, val late: Long)
 
-/** 현황 요약의 한 줄. [weekDue] 는 오늘부터 7일째까지가 기한인 남은 Job 의 수. */
-data class ProjectBrief(val progress: Progress, val weekDue: Int, val openIssues: Int, val lateIssues: Int)
+/** 과제나 목표 하나의 요약. [weekDue] 는 오늘부터 7일째까지가 기한인 남은 Job 의 수. */
+data class Brief(val progress: Progress, val weekDue: Int, val openIssues: Int, val lateIssues: Int)
 
 /** 홈에서 업무를 나누는 기준. 한 업무는 한 곳에만 센다. */
 enum class Bucket(val label: String) { TODAY("오늘의 할 일"), LATE("지연"), WEEK("1주 이내"), MONTH("1달 이내") }
@@ -150,10 +150,15 @@ object Rules {
     fun dueConflict(s: Snapshot, job: Job): Boolean =
         !job.done && s.predsOf(job.id).any { !it.done && it.due.isAfter(job.due) }
 
-    fun brief(s: Snapshot, projectId: Long, today: LocalDate): ProjectBrief {
-        val jobs = s.jobsOf(projectId)
-        val issues = s.issuesOf(projectId).filter { it.stage != IssueStage.CLOSED }
-        return ProjectBrief(
+    /** 끝나기를 기다리는 다른 목표의 Job 수. 목표 화면에서 왜 대기인지 알려준다. */
+    fun outsideWait(s: Snapshot, job: Job): Int =
+        if (job.done) 0 else s.predsOf(job.id).count { !it.done && it.goalId != job.goalId }
+
+    fun brief(s: Snapshot, projectId: Long, today: LocalDate): Brief = brief(s, s.jobsOf(projectId), today)
+
+    fun brief(s: Snapshot, jobs: List<Job>, today: LocalDate): Brief {
+        val issues = jobs.flatMap { s.issuesOfJob(it.id) }.filter { it.stage != IssueStage.CLOSED }
+        return Brief(
             progress(s, jobs, today),
             weekDue = jobs.count { !it.done && it.due in today..today.plusDays(7) },
             openIssues = issues.size,
@@ -212,16 +217,15 @@ object Rules {
     /**
      * Job 에는 시작일 입력이 없으므로 막대의 시작은 계산한 값이다.
      * 이전 Job 이 있으면 그 완료일(미완료면 기한) 다음 날, 없으면 과제 시작일과 등록일 중 늦은 날.
+     * 이전 Job 은 [jobs] 밖에 있어도 계산에 넣는다.
      */
-    fun gantt(s: Snapshot, projectId: Long, today: LocalDate): List<GanttBar> {
-        val project = s.project(projectId) ?: return emptyList()
-        val jobs = s.jobsOf(projectId)
-        return layers(jobs, s.links).flatten().map { job ->
+    fun gantt(s: Snapshot, jobs: List<Job>, today: LocalDate): List<GanttBar> =
+        jobs.map { job ->
             val end = job.completedAt?.toLocalDate() ?: job.due
             val preds = s.predsOf(job.id)
-            val start = if (preds.isEmpty()) maxOf(project.startDate, job.createdAt.toLocalDate())
+            val registered = job.createdAt.toLocalDate()
+            val start = if (preds.isEmpty()) s.project(job.projectId)?.let { maxOf(it.startDate, registered) } ?: registered
             else preds.maxOf { it.completedAt?.toLocalDate() ?: it.due }.plusDays(1)
             GanttBar(job, if (start.isAfter(end)) end else start, end, status(s, job, today), dueConflict(s, job))
         }.sortedWith(compareBy({ it.start }, { it.end }, { it.job.id }))
-    }
 }

@@ -135,9 +135,13 @@ data class Snapshot(
     fun succsOf(jobId: Long) = links.filter { it.pred == jobId }.mapNotNull { job(it.succ) }.filter { !it.canceled }
 
     fun canceledGoalsOf(projectId: Long) = goals.filter { it.projectId == projectId && it.canceled }
-    fun canceledJobsOf(projectId: Long) = jobs.filter { it.projectId == projectId && it.canceled }
-    fun canceledIssuesOf(projectId: Long) = issues.filter { it.canceled && projectOf(it)?.id == projectId }
-    fun canceledLogsOf(projectId: Long) = logs.filter { it.canceled && projectOf(it)?.id == projectId }
+
+    // 목표 화면은 고른 목표의 것만 보여준다.
+    fun jobsOfGoal(goalId: Long) = jobs.filter { it.goalId == goalId && !it.canceled }
+    fun issuesOfGoal(goalId: Long) = jobsOfGoal(goalId).flatMap { issuesOfJob(it.id) }
+    fun canceledJobsOfGoal(goalId: Long) = jobs.filter { it.goalId == goalId && it.canceled }
+    fun canceledIssuesOfGoal(goalId: Long) = issues.filter { it.canceled && job(it.jobId)?.goalId == goalId }
+    fun canceledLogsOfGoal(goalId: Long) = logs.filter { it.canceled && job(it.jobId ?: issue(it.issueId)?.jobId)?.goalId == goalId }
     /** 어느 과제에도 속하지 않은 취소한 로그. */
     val canceledFreeLogs get() = logs.filter { it.canceled && !it.linked }
 

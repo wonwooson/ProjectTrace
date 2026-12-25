@@ -63,6 +63,7 @@ PowerShell에서:
 ## 코드 위치 (`app/src/main/java/com/gwaje/app`)
 - `domain/Rules.kt`: 상태, 진행률, 7일/5일 경고, 선후 관계 계산
 - `data/Schema.kt`, `Db.kt`, `Repo.kt`: 저장 구조, 데이터 이전, 백업, 변경 이력
-- `ui/StatusScreen.kt`: 현황 4가지 보기
+- `ui/StatusScreen.kt`: 현황(과제 요약)
+- `ui/GoalScreen.kt`: 목표 화면과 4가지 보기
 - `ui/*Screens.kt`: 나머지 화면
 - `WarningWorker.kt`: 하루 한 번 경고 알림

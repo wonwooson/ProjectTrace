@@ -91,7 +91,7 @@ class RulesTest {
 
     @Test fun ganttStartsAfterPredecessorAndMarksConflict() {
         val s = snap(listOf(job(1, today.plusDays(5)), job(2, today.plusDays(2)), job(3, today.plusDays(9))), listOf(JobLink(1, 2), JobLink(1, 3)))
-        val bars = Rules.gantt(s, 1, today).associateBy { it.job.id }
+        val bars = Rules.gantt(s, s.jobsOf(1), today).associateBy { it.job.id }
         assertEquals(today.plusDays(6), bars.getValue(3).start)
         assertTrue(bars.getValue(2).conflict)
         assertFalse(bars.getValue(2).start.isAfter(bars.getValue(2).end))
@@ -123,7 +123,7 @@ class RulesTest {
         val s = snap(listOf(job(1, today, today), job(2, today.minusDays(3)).copy(canceledAt = gone)))
         val p = Rules.progress(s, s.jobsOf(1), today)
         assertEquals(1, p.total); assertEquals(100, p.percent)
-        assertEquals(listOf(2L), s.canceledJobsOf(1).map { it.id })
+        assertEquals(listOf(2L), s.canceledJobsOfGoal(1).map { it.id })
     }
 
     @Test fun canceledPredDoesNotBlock() {
@@ -176,5 +176,47 @@ class RulesTest {
         assertFalse(s.locked(s.job(2)!!)); assertFalse(s.locked(s.log(2)!!)); assertFalse(s.locked(s.log(3)!!))
         val closed = s.copy(projects = listOf(s.projects[0].copy(closedAt = gone, closedAs = CloseKind.DONE)))
         assertTrue(closed.locked(closed.job(2)!!)); assertTrue(closed.isReadOnly(1))
+    }
+
+    private fun twoGoals(): Snapshot {
+        // 목표 1: Job 1, 2(취소 3), 목표 2: Job 4, 5. 다른 목표로 이어지는 4 → 2, 5 → 2
+        val jobs = listOf(job(1, today), job(2, today.plusDays(3)), job(3, today).copy(canceledAt = gone), job(4, today.minusDays(1)).copy(goalId = 2), job(5, today, today).copy(goalId = 2))
+        return snap(jobs, listOf(JobLink(1, 2), JobLink(4, 2), JobLink(5, 2))).copy(
+            goals = listOf(Goal(1, 1, "g1", 0), Goal(2, 1, "g2", 0)),
+            issues = listOf(issue(8), issue(8).copy(id = 2, jobId = 4), issue(1).copy(id = 3, canceledAt = gone), issue(1).copy(id = 4, jobId = 5, canceledAt = gone)),
+            logs = listOf(log(1, 1, canceled = true), log(2, 4, canceled = true), log(3, null, canceled = true).copy(issueId = 1)),
+        )
+    }
+
+    @Test fun goalScopeLeavesOutOtherGoals() {
+        val s = twoGoals()
+        assertEquals(listOf(1L, 2L), s.jobsOfGoal(1).map { it.id })
+        assertEquals(listOf(4L, 5L), s.jobsOfGoal(2).map { it.id })
+        assertEquals(listOf(3L), s.canceledJobsOfGoal(1).map { it.id })
+        assertEquals(listOf(1L), s.issuesOfGoal(1).map { it.id })
+        assertEquals(listOf(3L), s.canceledIssuesOfGoal(1).map { it.id })
+        assertEquals("이슈에 연결한 로그도 포함", listOf(1L, 3L), s.canceledLogsOfGoal(1).map { it.id })
+    }
+
+    @Test fun briefOfGoalCountsOnlyItsJobs() {
+        val s = twoGoals()
+        val b = Rules.brief(s, s.jobsOfGoal(1), today)
+        assertEquals(2, b.progress.total); assertEquals(0, b.progress.late)
+        assertEquals(2, b.weekDue); assertEquals(1, b.openIssues); assertEquals(1, b.lateIssues)
+        assertEquals("과제 전체는 두 목표를 합한 값", 2, Rules.brief(s, 1, today).openIssues)
+    }
+
+    @Test fun waitingForOtherGoalIsCounted() {
+        val s = twoGoals()
+        assertEquals("끝난 Job 은 기다리지 않는다", 1, Rules.outsideWait(s, s.job(2)!!))
+        assertEquals("같은 목표의 이전 Job 은 세지 않는다", 0, Rules.outsideWait(s, s.job(1)!!))
+        val done = s.copy(jobs = s.jobs.map { if (it.id == 2L) it.copy(completedAt = gone) else it })
+        assertEquals("끝낸 Job 에는 표시하지 않는다", 0, Rules.outsideWait(done, done.job(2)!!))
+    }
+
+    @Test fun ganttOfGoalStillFollowsOutsidePredecessor() {
+        val s = snap(listOf(job(1, today.plusDays(2)).copy(goalId = 2), job(2, today.plusDays(9))), listOf(JobLink(1, 2)))
+        val bar = Rules.gantt(s, s.jobsOfGoal(1), today).single()
+        assertEquals(2L, bar.job.id); assertEquals(today.plusDays(3), bar.start)
     }
 }

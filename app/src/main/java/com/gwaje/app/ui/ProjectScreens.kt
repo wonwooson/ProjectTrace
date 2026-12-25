@@ -1,9 +1,6 @@
 package com.gwaje.app.ui
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -18,84 +15,35 @@ import com.gwaje.app.AppViewModel
 import com.gwaje.app.Screen
 import com.gwaje.app.domain.*
 
+/** 과제 하나의 진행률과 목표 리스트. Job 은 목표를 눌러서 본다. */
 @Composable
 fun ProjectDetailScreen(vm: AppViewModel, id: Long) {
     val s = vm.data
     val p = s.project(id) ?: return
-    val readOnly = p.ended
-    var section by rememberSaveable { mutableStateOf(0) }
     var showInfo by rememberSaveable { mutableStateOf(false) }
-    var showCanceled by rememberSaveable { mutableStateOf(false) }
 
     // 과제명은 제목 줄에 있다.
     Page {
-        if (readOnly) EndBadge(p, ", 조회만 가능")
-        val g = Rules.progress(s, s.jobsOf(id), vm.today)
-        Column(Modifier.fillMaxWidth().clickable { showInfo = !showInfo }.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (g.total == 0) "등록된 Job이 없습니다." else "${g.done}/${g.total} 완료", style = MaterialTheme.typography.titleMedium)
-                if (g.late > 0) Text("지연 ${g.late}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 12.dp))
-                Spacer(Modifier.weight(1f))
-                Icon(if (showInfo) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, contentDescription = if (showInfo) "과제 정보 접기" else "과제 정보 펼치기")
-            }
-            ProgressBar(g, 10)
-            if (showInfo) {
-                Text(p.name, fontWeight = FontWeight.SemiBold)
-                Text(p.purpose)
-                Hint("시작일 ${p.startDate}")
+        if (p.ended) EndBadge(p, ", 조회만 가능")
+        ProgressLine(Rules.progress(s, s.jobsOf(id), vm.today))
+        PillButton(onClick = { showInfo = !showInfo }) {
+            Text("과제 정보")
+            Icon(if (showInfo) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, contentDescription = if (showInfo) "접기" else "펼치기")
+        }
+        if (showInfo) {
+            Text(p.name, fontWeight = FontWeight.SemiBold)
+            Text(p.purpose)
+            Hint("시작일 ${p.startDate}")
+        }
+        val goals = s.goalsOf(id)
+        SectionTitle("달성목표 ${goals.size}") { PillButton(onClick = { vm.push(Screen.Goals(id)) }) { Text("목표 관리") } }
+        if (goals.isEmpty()) Hint("Job을 등록하려면 달성목표가 먼저 필요합니다.")
+        goals.forEach { goal ->
+            Panel({ vm.push(Screen.GoalDetail(goal.id)) }) {
+                Text(goal.text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                ProgressLine(Rules.progress(s, s.jobsOfGoal(goal.id), vm.today), 6)
             }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            Choice(listOf("Job", "이슈", "로그", "선후 관계"), section) { section = it }
-        }
-
-        when (section) {
-            0 -> {
-                val goals = s.goalsOf(id)
-                SectionTitle("달성목표 ${goals.size}") { PillButton(onClick = { vm.push(Screen.Goals(id)) }) { Text("목표 관리") } }
-                if (goals.isEmpty()) Hint("Job을 등록하려면 달성목표가 먼저 필요합니다.")
-                goals.forEach { goal -> key(goal.id) { GoalJobs(vm, goal) } }
-            }
-            1 -> {
-                val issues = s.issuesOf(id).sortedByDescending { it.id }
-                if (issues.isEmpty()) Hint("등록된 이슈가 없습니다.")
-                issues.forEach { i -> IssueRow(s, i, vm.today) { vm.push(Screen.IssueDetail(i.id)) } }
-            }
-            2 -> {
-                val logs = s.logsOf(id)
-                if (logs.isEmpty()) Hint("연결된 로그가 없습니다.")
-                logs.forEach { l -> LogRow(s, l, vm.today) { vm.push(Screen.LogDetail(l.id)) } }
-            }
-            else -> LinkSection(vm, p, readOnly)
-        }
-        val jobs = s.canceledJobsOf(id); val issues = s.canceledIssuesOf(id); val logs = s.canceledLogsOf(id)
-        val canceled = jobs.size + issues.size + logs.size
-        if (canceled > 0) {
-            PillButton(onClick = { showCanceled = !showCanceled }) { Text("취소한 항목 $canceled") }
-            if (showCanceled) {
-                jobs.forEach { j -> JobRow(s, j, vm.today) { vm.push(Screen.JobDetail(j.id)) } }
-                issues.forEach { i -> IssueRow(s, i, vm.today) { vm.push(Screen.IssueDetail(i.id)) } }
-                logs.forEach { l -> LogRow(s, l, vm.today) { vm.push(Screen.LogDetail(l.id)) } }
-            }
-        }
-    }
-}
-
-/** 달성목표 하나와 그 Job. 할 일이 먼저 보이고, 끝난 Job 은 접어 둔다. */
-@Composable
-private fun GoalJobs(vm: AppViewModel, goal: Goal) {
-    val s = vm.data
-    var showDone by rememberSaveable { mutableStateOf(false) }
-    val jobs = s.jobsOf(goal.projectId).filter { it.goalId == goal.id }
-    val (open, done) = Rules.workOrder(s, jobs, vm.today)
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(goal.text, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        Hint(if (jobs.isEmpty()) "Job 없음" else "${done.size}/${jobs.size}")
-    }
-    open.forEach { j -> CompactJobRow(vm, j, null, showConflict = true) }
-    if (done.isNotEmpty()) {
-        PillButton(onClick = { showDone = !showDone }) { Text(if (showDone) "완료 ${done.size} 접기" else "완료 ${done.size} 펼치기") }
-        if (showDone) done.forEach { j -> CompactJobRow(vm, j, null) }
     }
 }
 
@@ -185,14 +133,14 @@ fun GoalsScreen(vm: AppViewModel, projectId: Long) {
         SectionTitle("달성목표 ${goals.size}") { if (!p.ended) PillButton(onClick = { adding = true }) { Text("목표 추가") } }
         if (goals.isEmpty()) Hint("Job을 등록하려면 달성목표가 먼저 필요합니다.")
         goals.forEach { g ->
-            val jobs = s.jobsOf(projectId).count { it.goalId == g.id }
+            val jobs = s.jobsOfGoal(g.id).size
             GoalRow(g, if (jobs == 0) "Job 없음" else "Job $jobs" + if (p.ended) "" else ", 취소하려면 Job을 먼저 취소하세요") {
                 if (!p.ended && jobs == 0) PillButton(onClick = { target = g.id }) { Text("취소") }
             }
         }
         if (canceled.isNotEmpty()) {
             SectionTitle("취소한 목표 ${canceled.size}")
-            canceled.forEach { g -> GoalRow(g, null) { if (!p.ended) PillButton(onClick = { target = g.id }) { Text("되돌리기") } } }
+            canceled.forEach { g -> GoalRow(g, "누르면 취소한 Job과 기록을 봅니다", { vm.push(Screen.GoalDetail(g.id)) }) { if (!p.ended) PillButton(onClick = { target = g.id }) { Text("되돌리기") } } }
         }
     }
     s.goal(target)?.let { g ->
@@ -210,55 +158,13 @@ fun GoalsScreen(vm: AppViewModel, projectId: Long) {
 }
 
 @Composable
-private fun GoalRow(g: Goal, note: String?, action: @Composable () -> Unit) = Panel {
+private fun GoalRow(g: Goal, note: String, onClick: (() -> Unit)? = null, action: @Composable () -> Unit) = Panel(onClick) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(g.text)
-            note?.let { Hint(it) }
+            Hint(note)
         }
         action()
-    }
-}
-
-/** 이전/이후 관계를 설정한다. 관계가 없는 Job 끼리는 병행이다. */
-@Composable
-private fun LinkSection(vm: AppViewModel, project: Project, readOnly: Boolean) {
-    val s = vm.data
-    val jobs = s.jobsOf(project.id)
-    val ids = jobs.map { it.id }.toSet()
-    val links = s.links.filter { l -> l.pred in ids && l.succ in ids }
-    SectionTitle("설정된 관계 ${links.size}")
-    Hint("관계가 없는 Job끼리는 병행할 수 있습니다.")
-    links.forEach { l ->
-        val a = s.job(l.pred); val b = s.job(l.succ)
-        if (a != null && b != null) Panel {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(a.what)
-                    Hint("다음에")
-                    Text(b.what)
-                }
-                if (!readOnly) PillButton(onClick = { vm.save<Unit>("관계를 해제했습니다.") { it.unlink(l.pred, l.succ) } }, enabled = !vm.busy) { Text("해제") }
-            }
-        }
-    }
-    if (!readOnly && jobs.size >= 2) {
-        var pred by rememberSaveable { mutableStateOf<Long?>(null) }
-        var succ by rememberSaveable { mutableStateOf<Long?>(null) }
-        SectionTitle("선후 관계 추가")
-        Picker("이전 Job", s.job(pred), jobs, { it.what }) { pred = it.id; if (succ == it.id) succ = null }
-        // 순환이 되는 조합은 처음부터 고를 수 없게 한다.
-        val candidates = jobs.filter { j -> pred == null || (!Rules.wouldCycle(s.links, pred!!, j.id) && JobLink(pred!!, j.id) !in s.links) }
-        Picker("이후 Job", s.job(succ), candidates, { it.what }) { succ = it.id }
-        SaveButton("이 순서로 연결", pred != null && succ != null && !vm.busy) {
-            val a = pred; val b = succ
-            if (a != null && b != null) vm.save<Unit>("선후 관계를 설정했습니다.", { succ = null }) { it.link(a, b) }
-        }
-    }
-    // 마친 과제는 현황에 나오지 않으므로 여기서 보여준다.
-    if (readOnly) {
-        FlowView(vm, project)
-        TimelineView(vm, listOf(project))
     }
 }
 

@@ -38,15 +38,17 @@ fun LogListScreen(vm: AppViewModel) {
     }
 }
 
-/** 과제를 먼저 고르고, 그 안의 Job 또는 이슈를 고른다. */
+/** 과제를 먼저 고르고, 그 안의 Job 또는 이슈를 고른다. [goalId] 가 그 과제의 목표면 그 목표의 것만 보여준다. */
 @Composable
-private fun TargetPicker(s: Snapshot, projectId: Long?, jobId: Long?, issueId: Long?, onChange: (Long?, Long?, Long?) -> Unit) {
+private fun TargetPicker(s: Snapshot, goalId: Long?, projectId: Long?, jobId: Long?, issueId: Long?, onChange: (Long?, Long?, Long?) -> Unit) {
     var byIssue by rememberSaveable { mutableStateOf(issueId != null) }
     Picker("과제", s.project(projectId), s.activeProjects, { it.name }, "등록된 과제가 없습니다") { if (it.id != projectId) onChange(it.id, null, null) }
     if (projectId == null) return
+    val goal = s.goal(goalId)?.takeIf { it.projectId == projectId }
+    goal?.let { Hint("달성목표: ${it.text}") }
     Choice(listOf("Job", "이슈"), if (byIssue) 1 else 0) { byIssue = it == 1; onChange(projectId, null, null) }
-    if (byIssue) Picker("이슈", s.issue(issueId), s.issuesOf(projectId), { it.problem }, "이 과제에 이슈가 없습니다") { onChange(projectId, null, it.id) }
-    else Picker("Job", s.job(jobId), s.jobsOf(projectId), { it.what }, "이 과제에 Job이 없습니다") { onChange(projectId, it.id, null) }
+    if (byIssue) Picker("이슈", s.issue(issueId), goal?.let { s.issuesOfGoal(it.id) } ?: s.issuesOf(projectId), { it.problem }, "등록된 이슈가 없습니다") { onChange(projectId, null, it.id) }
+    else Picker("Job", s.job(jobId), goal?.let { s.jobsOfGoal(it.id) } ?: s.jobsOf(projectId), { it.what }, "등록된 Job이 없습니다") { onChange(projectId, it.id, null) }
 }
 
 @Composable
@@ -85,7 +87,7 @@ fun NewLogScreen(vm: AppViewModel, init: Screen.NewLog) {
         }
         // 연결을 비우면 선택 단계도 처음부터 다시 시작한다.
         key(projectId == null) {
-            TargetPicker(s, projectId, jobId, issueId) { p, j, i -> projectId = p; jobId = j; issueId = i; if (j == null) complete = false }
+            TargetPicker(s, init.goalId, projectId, jobId, issueId) { p, j, i -> projectId = p; jobId = j; issueId = i; if (j == null) complete = false }
         }
         if (projectId != null && jobId == null && issueId == null) Hint("Job이나 이슈를 고르지 않으면 미연결 로그로 저장됩니다.")
         if (job != null && !job.done) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -147,7 +149,7 @@ fun LogDetailScreen(vm: AppViewModel, id: Long) {
                 var p by rememberSaveable { mutableStateOf(s.projectOf(log)?.id) }
                 var j by rememberSaveable { mutableStateOf(log.jobId) }
                 var i by rememberSaveable { mutableStateOf(log.issueId) }
-                TargetPicker(s, p, j, i) { a, b, c -> p = a; j = b; i = c }
+                TargetPicker(s, null, p, j, i) { a, b, c -> p = a; j = b; i = c }
                 SaveButton("연결 저장", (j != null || i != null) && (j != log.jobId || i != log.issueId) && !vm.busy) {
                     val job = j; val issue = i
                     vm.save<Unit>("로그를 연결했습니다.", { linking = false }) { it.linkLog(id, job, issue) }

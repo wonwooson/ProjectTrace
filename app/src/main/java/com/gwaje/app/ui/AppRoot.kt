@@ -52,12 +52,11 @@ fun AppRoot(vm: AppViewModel) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(title(vm, screen), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { BarTitle(vm, screen) },
                 navigationIcon = {
                     if (top != null) IconButton(onClick = { vm.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
                 },
                 actions = {
-                    if (top == null && vm.tab == Tab.STATUS) StatusProjectPicker(vm)
                     if (top == null) MoreMenu(vm)
                 },
             )
@@ -83,9 +82,9 @@ fun AppRoot(vm: AppViewModel) {
             }
         },
         floatingActionButton = {
-            val project = (screen as? Screen.ProjectDetail)?.id
-            // 현황은 보기만 하는 화면이라 숫자와 카드를 가리지 않게 등록 버튼을 두지 않는다.
-            if (((top == null && vm.tab != Tab.STATUS) || (project != null && !vm.data.isReadOnly(project))) && vm.loaded)
+            val goal = vm.data.goal((screen as? Screen.GoalDetail)?.id)
+            // 현황과 과제는 고르기만 하는 단계라 등록 버튼을 두지 않는다.
+            if (((top == null && vm.tab != Tab.STATUS) || (goal != null && !goal.canceled && !vm.data.isReadOnly(goal.projectId))) && vm.loaded)
                 FloatingActionButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, contentDescription = "등록") }
         },
         snackbarHost = { SnackbarHost(snackbar) },
@@ -101,12 +100,13 @@ fun AppRoot(vm: AppViewModel) {
                         Tab.LOGS -> LogListScreen(vm)
                     }
                     is Screen.ProjectDetail -> ProjectDetailScreen(vm, screen.id)
+                    is Screen.GoalDetail -> GoalDetailScreen(vm, screen.id)
                     is Screen.JobDetail -> JobDetailScreen(vm, screen.id)
                     is Screen.IssueDetail -> IssueDetailScreen(vm, screen.id)
                     is Screen.LogDetail -> LogDetailScreen(vm, screen.id)
                     is Screen.NewProject -> NewProjectScreen(vm)
-                    is Screen.NewJob -> NewJobScreen(vm, screen.projectId)
-                    is Screen.NewIssue -> NewIssueScreen(vm, screen.projectId, screen.jobId)
+                    is Screen.NewJob -> NewJobScreen(vm, screen.projectId, screen.goalId)
+                    is Screen.NewIssue -> NewIssueScreen(vm, screen)
                     is Screen.NewLog -> NewLogScreen(vm, screen)
                     is Screen.Goals -> GoalsScreen(vm, screen.projectId)
                     is Screen.Tasks -> TaskListScreen(vm, screen.bucket)
@@ -121,12 +121,13 @@ fun AppRoot(vm: AppViewModel) {
     }
 
     if (adding) {
-        val project = (screen as? Screen.ProjectDetail)?.id
+        val goal = vm.data.goal((screen as? Screen.GoalDetail)?.id)
+        val project = goal?.projectId
         ModalBottomSheet(onDismissRequest = { adding = false }) {
             val items = listOf(
-                Triple("로그", "내용만 써도 저장됩니다", Screen.NewLog(project, null, null, false)),
-                Triple("이슈", "Job을 선택하고 문제점을 기록", Screen.NewIssue(project, null)),
-                Triple("Job", "무엇을, 언제까지", Screen.NewJob(project)),
+                Triple("로그", "내용만 써도 저장됩니다", Screen.NewLog(project, null, null, false, goal?.id)),
+                Triple("이슈", "Job을 선택하고 문제점을 기록", Screen.NewIssue(project, null, goal?.id)),
+                Triple("Job", "무엇을, 언제까지", Screen.NewJob(project, goal?.id)),
                 Triple("과제", "과제명, 진행 목적, 시작일", Screen.NewProject),
             )
             items.filter { project == null || it.third != Screen.NewProject }.forEach { (name, desc, target) ->
@@ -143,9 +144,23 @@ fun AppRoot(vm: AppViewModel) {
     }
 }
 
+/** 목표와 Job 에서는 어디에 속하는지 위에 작게 보여준다. 목표 화면의 목표는 본문에 크게 있다. */
+@Composable
+private fun BarTitle(vm: AppViewModel, screen: Screen?) {
+    val s = vm.data
+    val goal = s.goal((screen as? Screen.GoalDetail)?.id ?: s.job((screen as? Screen.JobDetail)?.id)?.goalId)
+    if (goal == null) { Text(title(vm, screen), maxLines = 1, overflow = TextOverflow.Ellipsis); return }
+    Column {
+        Text("${s.project(goal.projectId)?.name.orEmpty()} >", style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (screen is Screen.JobDetail) Text(goal.text, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 private fun title(vm: AppViewModel, screen: Screen?): String = when (screen) {
     null -> if (vm.tab == Tab.HOME) "과제관리" else vm.tab.label
     is Screen.ProjectDetail -> vm.data.project(screen.id)?.name ?: "과제"
+    is Screen.GoalDetail -> "달성목표"
     is Screen.JobDetail -> "Job"
     is Screen.IssueDetail -> "이슈"
     is Screen.LogDetail -> "로그"

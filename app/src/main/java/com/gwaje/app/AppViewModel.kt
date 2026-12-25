@@ -18,17 +18,20 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 enum class Tab(val label: String) { HOME("홈"), STATUS("현황"), ISSUES("이슈"), LOGS("로그") }
-enum class StatusView(val label: String) { SUMMARY("요약"), TIMELINE("타임라인"), FLOW("흐름도"), BOARD("보드") }
+/** 목표 화면의 네 가지 보기. */
+enum class GoalView(val label: String) { SUMMARY("요약"), TIMELINE("타임라인"), FLOW("흐름도"), BOARD("보드") }
 
 sealed interface Screen {
     data class ProjectDetail(val id: Long) : Screen
+    data class GoalDetail(val id: Long) : Screen
     data class JobDetail(val id: Long) : Screen
     data class IssueDetail(val id: Long) : Screen
     data class LogDetail(val id: Long) : Screen
     data object NewProject : Screen
-    data class NewJob(val projectId: Long?) : Screen
-    data class NewIssue(val projectId: Long?, val jobId: Long?) : Screen
-    data class NewLog(val projectId: Long?, val jobId: Long?, val issueId: Long?, val complete: Boolean) : Screen
+    // goalId 가 있으면 그 목표의 Job 만 고를 수 있다.
+    data class NewJob(val projectId: Long?, val goalId: Long?) : Screen
+    data class NewIssue(val projectId: Long?, val jobId: Long?, val goalId: Long? = null) : Screen
+    data class NewLog(val projectId: Long?, val jobId: Long?, val issueId: Long?, val complete: Boolean, val goalId: Long? = null) : Screen
     data class Goals(val projectId: Long) : Screen
     /** null 이면 끝낸 것을 포함한 오늘 목표 전체. */
     data class Tasks(val bucket: Bucket?) : Screen
@@ -60,10 +63,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var nextKey = 0
     fun push(screen: Screen) { stack.add(StackEntry("s${nextKey++}", screen)) }
     fun pop() { if (stack.isNotEmpty()) stack.removeAt(stack.size - 1) }
-
-    // 현황 화면의 선택은 다른 화면에 다녀와도 유지한다.
-    var statusView by mutableStateOf(StatusView.SUMMARY)
-    var statusProject by mutableStateOf<Long?>(null)
 
     // 화면 표시 설정. 과제 데이터가 아니므로 백업에 넣지 않는다.
     private val prefs = app.getSharedPreferences("ui", Context.MODE_PRIVATE)
