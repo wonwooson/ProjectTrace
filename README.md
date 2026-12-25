@@ -29,10 +29,15 @@ Android Studio의 Terminal에서:
 "과제관리 시험"이라는 이름으로 설치됩니다. 실제 사용할 앱과 데이터가 분리됩니다.
 
 ## 4. 실제 사용할 APK 만들기
-1. **Build > Generate Signed App Bundle or APK** 를 누르고 **APK**를 선택합니다. (버전에 따라 메뉴 이름이 조금 다릅니다.)
-2. **Create new**로 서명 키(`.jks`)를 만듭니다. 프로젝트 폴더 밖에 저장하세요.
-3. **release**를 선택하고 생성합니다.
-4. 완료 알림의 **locate**를 누르면 `app-release.apk`가 보입니다. 휴대폰으로 옮겨 설치합니다.
+PowerShell에서:
+
+    powershell -ExecutionPolicy Bypass -File C:\ProjectTrace\tools\release.ps1
+
+1. 처음 실행하면 서명 키를 `C:\Users\<사용자>\ProjectTrace-key\release.jks`에 만듭니다. 새 비밀번호를 두 번 입력합니다. 화면에는 `*`로 보입니다.
+2. 전체 시험을 돌린 뒤 `app/build/outputs/apk/release/ProjectTrace-<버전>.apk`를 만듭니다.
+3. 이 APK를 휴대폰에 설치합니다. "과제관리"라는 이름으로, 시험용 앱과 따로 설치됩니다.
+
+비밀번호는 어디에도 저장하지 않으므로 만들 때마다 입력합니다.
 
 > **서명 키와 비밀번호를 반드시 따로 보관하세요.** 업데이트는 같은 키로 서명해야 합니다.
 > 키를 잃어버리면 앱을 지우고 새로 설치해야 하며, 앱을 지우면 데이터도 사라집니다.
@@ -40,7 +45,7 @@ Android Studio의 Terminal에서:
 ## 5. 기능을 개선해 업데이트할 때
 1. 앱의 ⋮ > 백업과 복원에서 백업 파일을 내보냅니다.
 2. `app/build.gradle.kts`에서 `versionCode`를 1 올리고 `versionName`을 바꿉니다.
-3. **같은 서명 키**로 APK를 만들어 기존 앱 위에 설치합니다. 앱을 먼저 지우지 마세요.
+3. 4번의 스크립트로 APK를 만들어 기존 앱 위에 설치합니다. 앱을 먼저 지우지 마세요.
 
 데이터 구조를 바꿀 때는 `data/Schema.kt`의 기존 단계(V1)를 고치지 말고 목록 끝에 새 단계를 추가합니다.
 앱이 다음 실행 때 자동 백업을 만든 뒤 순서대로 적용합니다. `applicationId`는 바꾸지 마세요.
