@@ -18,9 +18,25 @@ data class Progress(val total: Int, val done: Int, val late: Int, val active: In
 enum class WarningType(val label: String) { ACTION("조치 미완료"), CHECK("확인 미완료") }
 data class IssueWarning(val issue: Issue, val type: WarningType, val days: Long)
 
+/** 홈에서 업무를 나누는 기준. 한 업무는 한 곳에만 센다. */
+enum class Bucket(val label: String) { TODAY("오늘의 할 일"), LATE("지연"), WEEK("1주 이내"), MONTH("1달 이내") }
+
+/** 기한이 있는 Job, 이슈, 로그. [missed] 는 이전 날의 목표였으나 끝내지 못한 것. */
+data class Task(
+    val kind: Kind, val id: Long, val text: String, val due: LocalDate,
+    val done: Boolean = false, val chosen: Boolean = false, val missed: Boolean = false,
+) {
+    val code get() = kind.code(id)
+}
+
+/** [goals] 는 끝낸 것을 포함한 오늘 목표 전체. */
+data class Home(private val buckets: Map<Bucket, List<Task>>, val goals: List<Task>) {
+    fun open(b: Bucket): List<Task> = buckets[b].orEmpty()
+}
+
 /** 과제를 마칠 때 남은 일. 완료한 Job 이 하나도 없으면 남은 일이 없어도 중단이다. */
-data class CloseCheck(val openJobs: Int, val openIssues: Int, val doneJobs: Int) {
-    val kind get() = if (openJobs == 0 && openIssues == 0 && doneJobs > 0) CloseKind.DONE else CloseKind.STOPPED
+data class CloseCheck(val openJobs: Int, val openIssues: Int, val doneJobs: Int, val openLogs: Int = 0) {
+    val kind get() = if (openJobs == 0 && openIssues == 0 && openLogs == 0 && doneJobs > 0) CloseKind.DONE else CloseKind.STOPPED
 }
 
 data class GanttBar(val job: Job, val start: LocalDate, val end: LocalDate, val status: JobStatus, val conflict: Boolean)
@@ -46,23 +62,69 @@ object Rules {
         )
     }
 
-    /** "N일 이내"이므로 N일째까지는 정상, N+1일째부터 경고. */
+    /** 기한 당일까지는 정상이고 다음 날부터 경고한다. 일수는 등록 또는 조치 완료부터 센다. */
     fun warning(issue: Issue, today: LocalDate): IssueWarning? {
-        val (type, from, limit) = when (issue.stage) {
-            IssueStage.PROBLEM -> Triple(WarningType.ACTION, issue.createdAt, ACTION_LIMIT_DAYS)
-            IssueStage.ACTION -> Triple(WarningType.CHECK, issue.actionDoneAt!!, CHECK_LIMIT_DAYS)
+        val (type, from) = when (issue.stage) {
+            IssueStage.PROBLEM -> WarningType.ACTION to issue.createdAt
+            IssueStage.ACTION -> WarningType.CHECK to issue.actionDoneAt!!
             IssueStage.CLOSED -> return null
         }
         val days = ChronoUnit.DAYS.between(from.toLocalDate(), today)
-        return if (days > limit) IssueWarning(issue, type, days) else null
+        return if (today.isAfter(issue.due)) IssueWarning(issue, type, days) else null
     }
 
     fun warnings(s: Snapshot, today: LocalDate): List<IssueWarning> =
         s.activeIssues.mapNotNull { warning(it, today) }.sortedByDescending { it.days }
 
+    /** 끝나지 않았고 바꿀 수 있는 업무 전부. */
+    fun openTasks(s: Snapshot, today: LocalDate): List<Task> {
+        val jobs = s.jobs.filter { !it.done && !s.locked(it) }.map { Task(Kind.JOB, it.id, it.what, it.due) }
+        val issues = s.activeIssues.mapNotNull { i -> i.due?.let { Task(Kind.ISSUE, i.id, i.problem, it) } }
+        val logs = s.logs.filter { !it.done && !s.locked(it) }.mapNotNull { l -> l.due?.let { Task(Kind.LOG, l.id, l.text, it) } }
+        return (jobs + issues + logs).map { t ->
+            val goal = s.lastTarget(t.kind, t.id)
+            // 이슈는 조치를 끝내면 확인 단계가 새 업무로 남으므로, 고른 뒤에 끝낸 단계가 있으면 그 목표는 이룬 것이다.
+            val reached = goal != null && t.kind == Kind.ISSUE && s.issue(t.id)!!.let { maxOf(it.actionDoneAt ?: 0, it.checkDoneAt ?: 0) } >= goal.createdAt
+            t.copy(chosen = goal?.day == today && !reached, missed = goal != null && goal.day.isBefore(today) && !reached)
+        }.sortedWith(compareBy({ it.due }, { it.kind }, { it.id }))
+    }
+
+    /** 오늘 끝낸 업무 가운데 오늘 마감이었거나 오늘 목표로 골랐던 것. 과제를 마쳐도 오늘 한 일로 남긴다. */
+    private fun reachedToday(s: Snapshot, today: LocalDate): List<Task> {
+        fun reached(kind: Kind, id: Long, text: String, due: LocalDate?, doneAt: Long?): Task? {
+            if (doneAt == null || due == null || doneAt.toLocalDate() != today) return null
+            val chosen = s.lastTarget(kind, id)?.let { it.day == today && it.createdAt <= doneAt } == true
+            return if (chosen || due == today) Task(kind, id, text, due, done = true, chosen = chosen) else null
+        }
+        fun kept(job: Job?) = job == null || (!job.canceled && s.project(job.projectId)?.deletedAt == null)
+        val jobs = s.jobs.filter { kept(it) }.mapNotNull { reached(Kind.JOB, it.id, it.what, it.due, it.completedAt) }
+        val issues = s.issues.filter { !it.canceled && kept(s.job(it.jobId)) }.mapNotNull { i ->
+            reached(Kind.ISSUE, i.id, i.problem, i.checkDueDate, i.checkDoneAt) ?: reached(Kind.ISSUE, i.id, i.problem, i.actionDueDate, i.actionDoneAt)
+        }
+        val logs = s.activeLogs.mapNotNull { reached(Kind.LOG, it.id, it.text, it.due, it.doneAt) }
+        return jobs + issues + logs
+    }
+
+    fun home(s: Snapshot, today: LocalDate): Home {
+        val buckets = openTasks(s, today).groupBy { t ->
+            when {
+                t.chosen || t.due == today -> Bucket.TODAY
+                t.missed || t.due.isBefore(today) -> Bucket.LATE
+                !t.due.isAfter(today.plusDays(7)) -> Bucket.WEEK
+                !t.due.isAfter(today.plusDays(30)) -> Bucket.MONTH
+                else -> null
+            }
+        }.mapNotNull { (b, l) -> b?.let { it to l } }.toMap()
+        val left = buckets[Bucket.TODAY].orEmpty()
+        val keys = left.map { it.kind to it.id }.toSet()
+        // 이슈의 조치를 끝냈는데 확인도 오늘 마감이면 아직 남은 것으로 센다.
+        return Home(buckets, left + reachedToday(s, today).filter { (it.kind to it.id) !in keys })
+    }
+
     fun closeCheck(s: Snapshot, projectId: Long): CloseCheck {
         val (done, open) = s.jobsOf(projectId).partition { it.done }
-        return CloseCheck(open.size, s.issuesOf(projectId).count { it.stage != IssueStage.CLOSED }, done.size)
+        return CloseCheck(open.size, s.issuesOf(projectId).count { it.stage != IssueStage.CLOSED }, done.size,
+            s.logsOf(projectId).count { it.due != null && !it.done })
     }
 
     /** 기록이 있는 과제는 삭제하지 않고 마친다. 끝난 과제가 잘못 등록한 과제와 섞이지 않게 한다. */

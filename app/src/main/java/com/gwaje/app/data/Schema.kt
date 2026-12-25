@@ -66,12 +66,25 @@ object Schema {
         block("goal_fixed", "BEFORE UPDATE OF id, project_id, text, created_at ON goal"),
     )
 
+    /** 홈의 오늘 목표와, 이슈와 로그의 기한. 이슈 기한이 비어 있으면 등록일과 조치 완료일로 계산한다. */
+    private val V3 = listOf(
+        "ALTER TABLE issue ADD COLUMN action_due TEXT",
+        "ALTER TABLE issue ADD COLUMN check_due TEXT",
+        "ALTER TABLE log ADD COLUMN due_date TEXT",
+        "ALTER TABLE log ADD COLUMN done_at INTEGER",
+        """CREATE TABLE target(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL CHECK(kind IN ('JOB','ISSUE','LOG')),
+            ref_id INTEGER NOT NULL, day TEXT NOT NULL, created_at INTEGER NOT NULL, removed_at INTEGER)""",
+        block("target_fixed", "BEFORE UPDATE OF id, kind, ref_id, day, created_at ON target"),
+        block("target_no_delete", "BEFORE DELETE ON target"),
+    )
+
     /** steps[n] 을 적용하면 버전 n+1 이 된다. 새 버전은 여기 끝에 추가. */
-    val steps: List<List<String>> = listOf(V1, V2)
+    val steps: List<List<String>> = listOf(V1, V2, V3)
     val version: Int get() = steps.size
 
     /** 복원 시 넣는 순서(부모 먼저). 새 테이블은 끝에 추가. */
-    val tables = listOf("project", "goal", "job", "job_link", "issue", "log", "event")
+    val tables = listOf("project", "goal", "job", "job_link", "issue", "log", "event", "target")
 
     private fun block(name: String, on: String) =
         "CREATE TRIGGER $name $on BEGIN SELECT RAISE(ABORT, 'locked record'); END"

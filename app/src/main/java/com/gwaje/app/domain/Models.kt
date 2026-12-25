@@ -52,7 +52,18 @@ data class Issue(
     val id: Long, val jobId: Long, val problem: String, val createdAt: Long,
     val actionText: String, val actionDoneAt: Long?,
     val checkText: String, val checkDoneAt: Long?, val canceledAt: Long? = null,
+    val actionDue: LocalDate? = null, val checkDue: LocalDate? = null,
 ) {
+    /** 조치 기한. 따로 정하지 않았으면 등록일로 계산한다. */
+    val actionDueDate: LocalDate get() = actionDue ?: createdAt.toLocalDate().plusDays(ACTION_LIMIT_DAYS)
+    /** 확인 기한. 조치를 완료해야 정해진다. */
+    val checkDueDate: LocalDate? get() = actionDoneAt?.let { checkDue ?: it.toLocalDate().plusDays(CHECK_LIMIT_DAYS) }
+    /** 지금 해야 할 단계의 기한. 확인까지 끝났으면 없다. */
+    val due: LocalDate? get() = when (stage) {
+        IssueStage.PROBLEM -> actionDueDate
+        IssueStage.ACTION -> checkDueDate
+        IssueStage.CLOSED -> null
+    }
     val canceled get() = canceledAt != null
     val code get() = Kind.ISSUE.code(id)
     val stage get() = when {
@@ -65,11 +76,17 @@ data class Issue(
 data class LogEntry(
     val id: Long, val text: String, val date: LocalDate, val createdAt: Long,
     val jobId: Long?, val issueId: Long?, val canceledAt: Long? = null,
+    /** 기한이 있는 로그만 업무로 센다. */
+    val due: LocalDate? = null, val doneAt: Long? = null,
 ) {
+    val done get() = doneAt != null
     val canceled get() = canceledAt != null
     val code get() = Kind.LOG.code(id)
     val linked get() = jobId != null || issueId != null
 }
+
+/** 오늘 하기로 직접 고른 업무. 해제한 것은 읽지 않는다. */
+data class Target(val kind: Kind, val refId: Long, val day: LocalDate, val createdAt: Long)
 
 data class Event(
     val id: Long, val at: Long, val appVersion: String, val kind: String, val entityId: Long,
@@ -90,7 +107,10 @@ data class Snapshot(
     val links: List<JobLink> = emptyList(),
     val issues: List<Issue> = emptyList(),
     val logs: List<LogEntry> = emptyList(),
+    val targets: List<Target> = emptyList(),
 ) {
+    private val lastTarget = targets.groupBy { it.kind to it.refId }.mapValues { (_, l) -> l.maxBy { it.createdAt } }
+    fun lastTarget(kind: Kind, id: Long): Target? = lastTarget[kind to id]
     private val projectById = projects.associateBy { it.id }
     private val goalById = goals.associateBy { it.id }
     private val jobById = jobs.associateBy { it.id }

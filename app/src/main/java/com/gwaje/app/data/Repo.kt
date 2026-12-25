@@ -43,11 +43,14 @@ class Repo(
             links = db.list("SELECT pred_id,succ_id FROM job_link WHERE removed_at IS NULL ORDER BY id") {
                 JobLink(it.getLong(0), it.getLong(1))
             },
-            issues = db.list("SELECT id,job_id,problem,created_at,action_text,action_done_at,check_text,check_done_at,canceled_at FROM issue ORDER BY id") {
-                Issue(it.getLong(0), it.getLong(1), it.getString(2), it.getLong(3), it.getString(4), it.longOrNull(5), it.getString(6), it.longOrNull(7), it.longOrNull(8))
+            issues = db.list("SELECT id,job_id,problem,created_at,action_text,action_done_at,check_text,check_done_at,canceled_at,action_due,check_due FROM issue ORDER BY id") {
+                Issue(it.getLong(0), it.getLong(1), it.getString(2), it.getLong(3), it.getString(4), it.longOrNull(5), it.getString(6), it.longOrNull(7), it.longOrNull(8), it.dateOrNull(9), it.dateOrNull(10))
             },
-            logs = db.list("SELECT id,text,log_date,created_at,job_id,issue_id,canceled_at FROM log ORDER BY log_date DESC, id DESC") {
-                LogEntry(it.getLong(0), it.getString(1), LocalDate.parse(it.getString(2)), it.getLong(3), it.longOrNull(4), it.longOrNull(5), it.longOrNull(6))
+            logs = db.list("SELECT id,text,log_date,created_at,job_id,issue_id,canceled_at,due_date,done_at FROM log ORDER BY log_date DESC, id DESC") {
+                LogEntry(it.getLong(0), it.getString(1), LocalDate.parse(it.getString(2)), it.getLong(3), it.longOrNull(4), it.longOrNull(5), it.longOrNull(6), it.dateOrNull(7), it.longOrNull(8))
+            },
+            targets = db.list("SELECT kind,ref_id,day,created_at FROM target WHERE removed_at IS NULL ORDER BY id") {
+                Target(Kind.valueOf(it.getString(0)), it.getLong(1), LocalDate.parse(it.getString(2)), it.getLong(3))
             },
         )
     }
@@ -122,6 +125,7 @@ class Repo(
                 if (entry.canceled) throw RuleException(CANCELED)
                 checkTarget(db, entry.jobId, entry.issueId)
                 if (completesJob(db, id)) throw RuleException("Job 완료를 먼저 되돌리세요.")
+                if (entry.done) throw RuleException("완료를 먼저 되돌리세요.")
             }
             else -> error("cannot cancel $kind")
         }
@@ -166,6 +170,7 @@ class Repo(
         val old = db.text("SELECT due_date FROM job WHERE id=?", jobId)
         if (old == due.toString()) throw RuleException("기존 기한과 같습니다.")
         db.set("job", jobId, "due_date" to due.toString())
+        dropMissed(db, Kind.JOB, jobId)
         log(db, Kind.JOB, jobId, "기한 변경", "기한", old, due.toString(), r)
     }
 
@@ -222,17 +227,37 @@ class Repo(
         } else if (!done && oldDone != null) {
             db.set("issue", issueId, "${col}_done_at" to null)
             log(db, Kind.ISSUE, issueId, "$label 완료 해제", "$label 완료일", oldDone.toLocalDate().toString(), null)
+            // 확인 기한은 조치 완료일에서 나오므로, 조치를 다시 완료할 때 새로 계산한다.
+            val checkDue = db.text("SELECT check_due FROM issue WHERE id=?", issueId)
+            if (col == "action" && checkDue != null) {
+                db.set("issue", issueId, "check_due" to null)
+                log(db, Kind.ISSUE, issueId, "기한 변경", "확인 기한", checkDue, null, "조치 완료 해제")
+            }
         }
+    }
+
+    /** 지금 해야 할 단계(조치 또는 확인)의 기한을 바꾼다. */
+    fun changeIssueDue(issueId: Long, due: LocalDate, reason: String) = tx { db ->
+        val r = required(reason, "변경 사유")
+        writableIssue(db, issueId)
+        val issue = snapshot().issue(issueId) ?: notFound()
+        val old = issue.due ?: throw RuleException("완료된 이슈의 기한은 바꿀 수 없습니다.")
+        if (old == due) throw RuleException("기존 기한과 같습니다.")
+        val check = issue.stage == IssueStage.ACTION
+        db.set("issue", issueId, (if (check) "check_due" else "action_due") to due.toString())
+        dropMissed(db, Kind.ISSUE, issueId)
+        log(db, Kind.ISSUE, issueId, "기한 변경", if (check) "확인 기한" else "조치 기한", old.toString(), due.toString(), r)
     }
 
     // ---------- 로그 ----------
     /** [completeJob] 이면 로그 등록과 Job 완료를 함께 처리한다. Job 완료는 이 경로뿐이다. */
-    fun addLog(text: String, date: LocalDate, jobId: Long?, issueId: Long?, completeJob: Boolean): Long = tx { db ->
+    fun addLog(text: String, date: LocalDate, jobId: Long?, issueId: Long?, completeJob: Boolean, due: LocalDate? = null): Long = tx { db ->
         val t = required(text, "로그 내용")
         checkTarget(db, jobId, issueId)
         if (completeJob && jobId == null) throw RuleException("완료할 Job을 선택하세요.")
-        val id = db.add("log", "text" to t, "log_date" to date.toString(), "created_at" to now(), "job_id" to jobId, "issue_id" to issueId)
-        log(db, Kind.LOG, id, "등록", new = t + (target(jobId, issueId)?.let { " / $it" } ?: " / 미연결"))
+        if (completeJob && due != null) throw RuleException("Job을 완료 처리하는 로그에는 기한을 넣을 수 없습니다.")
+        val id = db.add("log", "text" to t, "log_date" to date.toString(), "created_at" to now(), "job_id" to jobId, "issue_id" to issueId, "due_date" to due?.toString())
+        log(db, Kind.LOG, id, "등록", new = t + (due?.let { " / ~$it" } ?: "") + (target(jobId, issueId)?.let { " / $it" } ?: " / 미연결"))
         if (completeJob && jobId != null) {
             if (jobDone(db, jobId)) throw RuleException("이미 완료된 Job입니다.")
             db.set("job", jobId, "completed_at" to now(), "completed_log_id" to id)
@@ -253,6 +278,59 @@ class Repo(
             throw RuleException("Job을 완료 처리한 로그는 연결을 바꿀 수 없습니다.")
         db.set("log", logId, "job_id" to jobId, "issue_id" to issueId)
         log(db, Kind.LOG, logId, "연결", "연결 대상", target(oldJob, oldIssue), target(jobId, issueId))
+    }
+
+    /** 처음 넣을 때는 사유가 없어도 되고, 이미 있는 기한을 바꿀 때는 필요하다. */
+    fun changeLogDue(logId: Long, due: LocalDate, reason: String) = tx { db ->
+        val entry = writableLog(db, logId)
+        if (completesJob(db, logId)) throw RuleException("Job을 완료 처리한 로그에는 기한을 넣을 수 없습니다.")
+        if (entry.done) throw RuleException("완료된 로그의 기한은 바꿀 수 없습니다.")
+        val r = if (entry.due == null) reason.trim().ifEmpty { null } else required(reason, "변경 사유")
+        if (entry.due == due) throw RuleException("기존 기한과 같습니다.")
+        db.set("log", logId, "due_date" to due.toString())
+        dropMissed(db, Kind.LOG, logId)
+        log(db, Kind.LOG, logId, "기한 변경", "기한", entry.due?.toString(), due.toString(), r)
+    }
+
+    fun completeLog(logId: Long) = tx { db ->
+        val entry = writableLog(db, logId)
+        if (entry.due == null) throw RuleException("기한이 있는 로그만 완료할 수 있습니다.")
+        if (entry.done) throw RuleException("이미 완료했습니다.")
+        db.set("log", logId, "done_at" to now())
+        log(db, Kind.LOG, logId, "완료")
+    }
+
+    fun undoLog(logId: Long, reason: String) = tx { db ->
+        val r = required(reason, "되돌리는 사유")
+        val at = writableLog(db, logId).doneAt ?: throw RuleException("완료된 로그가 아닙니다.")
+        db.set("log", logId, "done_at" to null)
+        log(db, Kind.LOG, logId, "완료 되돌리기", "완료 시각", Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(MINUTES), null, r)
+    }
+
+    // ---------- 오늘 목표 ----------
+    fun setTarget(kind: Kind, id: Long) = tx { db ->
+        val day = now().toLocalDate()
+        when (kind) {
+            Kind.JOB -> { writableJob(db, id); if (jobDone(db, id)) throw RuleException("완료된 Job입니다.") }
+            Kind.ISSUE -> { writableIssue(db, id); if (snapshot().issue(id)?.due == null) throw RuleException("완료된 이슈입니다.") }
+            Kind.LOG -> writableLog(db, id).let {
+                if (it.due == null) throw RuleException("기한이 있는 로그만 오늘 목표로 정할 수 있습니다.")
+                if (it.done) throw RuleException("완료된 로그입니다.")
+            }
+            else -> error("cannot target $kind")
+        }
+        if (Rules.openTasks(snapshot(), day).any { it.kind == kind && it.id == id && it.chosen }) throw RuleException("이미 오늘 목표입니다.")
+        dropMissed(db, kind, id)
+        db.add("target", "kind" to kind.name, "ref_id" to id, "day" to day.toString(), "created_at" to now())
+        log(db, kind, id, "오늘 목표 설정", "오늘 목표", null, day.toString())
+    }
+
+    fun clearTarget(kind: Kind, id: Long) = tx { db ->
+        val day = now().toLocalDate()
+        val task = Rules.openTasks(snapshot(), day).firstOrNull { it.kind == kind && it.id == id }
+        if (task?.chosen != true) throw RuleException("오늘 목표가 아닙니다.")
+        targetIds(db, kind, id) { it == day.toString() }.forEach { db.set("target", it, "removed_at" to now()) }
+        log(db, kind, id, "오늘 목표 해제", "오늘 목표", day.toString(), null)
     }
 
     // ---------- 백업 ----------
@@ -318,6 +396,23 @@ class Repo(
         if (db.long("SELECT canceled_at FROM issue WHERE id=?", issueId) != null) throw RuleException(CANCELED)
     }
 
+    private fun writableLog(db: SQLiteDatabase, logId: Long): LogEntry {
+        val entry = snapshot().log(logId) ?: notFound()
+        if (entry.canceled) throw RuleException(CANCELED)
+        checkTarget(db, entry.jobId, entry.issueId)
+        return entry
+    }
+
+    private fun targetIds(db: SQLiteDatabase, kind: Kind, id: Long, day: (String) -> Boolean): List<Long> =
+        db.list("SELECT id,kind,ref_id,day FROM target WHERE removed_at IS NULL") { listOf(it.getLong(0), it.getString(1), it.getLong(2), it.getString(3)) }
+            .filter { it[1] == kind.name && it[2] == id && day(it[3] as String) }.map { it[0] as Long }
+
+    /** 일정을 다시 잡았으므로 지난 날의 못 끝낸 목표를 더는 지연으로 세지 않는다. */
+    private fun dropMissed(db: SQLiteDatabase, kind: Kind, id: Long) {
+        val today = now().toLocalDate().toString()
+        targetIds(db, kind, id) { it < today }.forEach { db.set("target", it, "removed_at" to now()) }
+    }
+
     private fun completesJob(db: SQLiteDatabase, logId: Long) = db.long("SELECT id FROM job WHERE completed_log_id=?", logId) != null
 
     private fun notFound(): Nothing = throw RuleException("항목을 찾을 수 없습니다.")
@@ -350,6 +445,8 @@ private const val CANCELED = "취소한 항목은 조회만 할 수 있습니다
 private val MINUTES = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
 private fun Cursor.longOrNull(i: Int): Long? = if (isNull(i)) null else getLong(i)
+
+private fun Cursor.dateOrNull(i: Int): LocalDate? = if (isNull(i)) null else LocalDate.parse(getString(i))
 
 private fun <T> SQLiteDatabase.list(sql: String, map: (Cursor) -> T): List<T> =
     rawQuery(sql, null).use { c -> buildList { while (c.moveToNext()) add(map(c)) } }

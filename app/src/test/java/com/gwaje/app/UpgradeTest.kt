@@ -4,6 +4,7 @@ import android.database.sqlite.SQLiteDatabase
 import com.gwaje.app.data.Backup
 import com.gwaje.app.data.Db
 import com.gwaje.app.data.Repo
+import com.gwaje.app.data.Schema
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -16,7 +17,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
 
-/** 버전 1로 쓰던 데이터와 백업이 버전 2에서도 그대로인지 확인한다. */
+/** 버전 1로 쓰던 데이터와 백업이 최신 버전에서도 그대로인지 확인한다. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
 class UpgradeTest {
@@ -55,7 +56,7 @@ class UpgradeTest {
         SQLiteDatabase.openOrCreateDatabase(file, null).use { fillV1(it); it.version = 1 }
         val backups = File(temp.root, "backups")
         val h = Db(app, backups); val db = h.writableDatabase
-        assertEquals(2, db.version)
+        assertEquals(Schema.version, db.version)
         val r = Repo({ db }, backups, "test")
         checkContents(r)
         for ((table, col) in listOf("project" to "closed_at", "project" to "closed_as", "goal" to "canceled_at", "job" to "canceled_at", "issue" to "canceled_at", "log" to "canceled_at"))
@@ -88,6 +89,26 @@ class UpgradeTest {
         r.restore(json)
         checkContents(r)
         db.execSQL("UPDATE job SET canceled_at=1 WHERE id=2")
+        h.close()
+    }
+
+    /** 버전 2(과제 마치기, 등록 취소까지)로 쓰던 데이터. */
+    @Test fun upgradeKeepsV2Data() {
+        val app = RuntimeEnvironment.getApplication()
+        val file = app.getDatabasePath("gwaje.db").apply { parentFile!!.mkdirs() }
+        SQLiteDatabase.openOrCreateDatabase(file, null).use {
+            fillV1(it); Db.migrate(it, 1, 2)
+            it.execSQL("UPDATE issue SET canceled_at=3000"); it.version = 2
+        }
+        val h = Db(app, File(temp.root, "b")); val db = h.writableDatabase
+        val r = Repo({ db }, File(temp.root, "b"), "test")
+        checkContents(r)
+        val s = r.snapshot()
+        assertEquals(3000L, s.issue(1)!!.canceledAt)
+        assertNull(s.issue(1)!!.actionDue); assertNull(s.issue(1)!!.checkDue)
+        assertNull(s.log(1)!!.due); assertNull(s.log(1)!!.doneAt)
+        assertTrue(s.targets.isEmpty())
+        assertEquals(1, r.autoBackups().count { it.name.startsWith("업데이트전-v2") })
         h.close()
     }
 
