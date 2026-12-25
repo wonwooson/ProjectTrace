@@ -1,5 +1,6 @@
 package com.gwaje.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
@@ -55,7 +57,7 @@ fun GoalDetailScreen(vm: AppViewModel, id: Long) {
         // 보기를 바꾸면 맨 위부터 보여준다.
         key(view) {
             Page {
-                if (jobs.isEmpty()) Hint("등록된 Job이 없습니다.")
+                if (jobs.isEmpty()) Hint(if (goal.canceled || s.isReadOnly(goal.projectId)) "등록된 Job이 없습니다." else "＋ 버튼으로 Job을 등록하세요.")
                 else when (view) {
                     GoalView.SUMMARY -> GoalSummary(vm, jobs, b)
                     GoalView.TIMELINE -> TimelineView(vm, jobs)
@@ -209,21 +211,87 @@ private fun Timeline(vm: AppViewModel, jobs: List<Job>, scale: Int) {
 }
 
 // ---------- 3. 흐름도 ----------
+/** 관계 편집에서 카드 하나의 모양. [tag] 는 기한 자리에 적는 말이다. */
+private data class LinkLook(val tag: String?, val strong: Boolean = false, val enabled: Boolean = true)
+
 @Composable
 private fun FlowView(vm: AppViewModel, all: List<Job>) {
-    val (jobs, free) = Rules.splitLinked(all, vm.data.links)
+    val s = vm.data
+    val (jobs, free) = Rules.splitLinked(all, s.links)
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var first by rememberSaveable { mutableStateOf<Long?>(null) }
+    val pred = all.firstOrNull { it.id == first }
+    val stop = { editing = false; first = null }
+    BackHandler(enabled = editing) { stop() }
+
+    if (all.size >= 2 && all.none { s.locked(it) }) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Hint(when {
+            !editing -> "Job을 누르면 열립니다."
+            pred == null -> "먼저 할 Job을 누르세요."
+            else -> "'${pred.what.brief()}' 다음에 할 Job을 누르세요. '연결됨'을 누르면 해제하고, '먼저'를 누르면 다시 고릅니다."
+        }, Modifier.weight(1f))
+        PillButton(onClick = { if (editing) stop() else editing = true }) { Text(if (editing) "편집 끝" else "관계 편집") }
+    }
+
+    fun look(j: Job): LinkLook? = if (!editing) null else when (pred?.let { Rules.linkTap(s.links, it.id, j.id) }) {
+        null -> LinkLook(null)
+        LinkTap.SELF -> LinkLook("먼저", strong = true)
+        LinkTap.LINK -> LinkLook(null)
+        LinkTap.UNLINK -> LinkLook("연결됨", strong = true)
+        LinkTap.BLOCKED -> LinkLook("연결 불가", enabled = false)
+    }
+    fun tap(j: Job) {
+        if (!editing) { vm.push(Screen.JobDetail(j.id)); return }
+        val a = pred ?: run { first = j.id; return }
+        when (Rules.linkTap(s.links, a.id, j.id)) {
+            LinkTap.SELF -> first = null
+            // 병행 Job 을 이어서 연결할 수 있게 먼저 할 Job 은 그대로 둔다.
+            LinkTap.LINK -> vm.save<Unit>("연결했습니다.") { it.link(a.id, j.id) }
+            LinkTap.UNLINK -> vm.save<Unit>("연결을 해제했습니다.") { it.unlink(a.id, j.id) }
+            LinkTap.BLOCKED -> {}
+        }
+    }
+
     if (jobs.isNotEmpty()) {
-        FlowChart(vm, jobs)
+        FlowChart(vm, jobs, ::look, ::tap)
         OutsideHints(vm, jobs)
     }
     if (free.isNotEmpty()) {
         Hint("이 목표 안에 선후 관계가 없는 Job ${free.size}")
-        free.sortedWith(compareBy({ it.done }, { it.due })).forEach { j -> CompactJobRow(vm, j) }
+        val list = free.sortedWith(compareBy({ it.done }, { it.due }))
+        if (editing) list.chunked(2).forEach { two ->
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                two.forEach { j -> JobNode(vm, j, look(j), Modifier.weight(1f).height(76.dp)) { tap(j) } }
+                if (two.size == 1) Spacer(Modifier.weight(1f))
+            }
+        } else list.forEach { j -> CompactJobRow(vm, j) }
+    }
+}
+
+/** 흐름도의 Job 카드 하나. */
+@Composable
+private fun JobNode(vm: AppViewModel, j: Job, look: LinkLook?, modifier: Modifier, onClick: () -> Unit) {
+    val st = Rules.status(vm.data, j, vm.today)
+    val shape = RoundedCornerShape(10.dp)
+    val on = look?.strong == true
+    Column(
+        modifier.alpha(if (look?.enabled == false) 0.4f else 1f).clip(shape)
+            .background(if (on) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerLowest)
+            .border(if (on) 3.dp else 1.5.dp, if (on) MaterialTheme.colorScheme.onSurface else statusColor(st), shape)
+            .clickable(enabled = look?.enabled != false, onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(st.label, color = statusColor(st), style = MaterialTheme.typography.labelMedium, softWrap = false)
+            Spacer(Modifier.weight(1f))
+            if (look?.tag != null) Text(look.tag, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, softWrap = false)
+            else if (!j.done) Hint("${j.due.monthValue}/${j.due.dayOfMonth}")
+        }
+        Text(j.what, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
     }
 }
 
 @Composable
-private fun FlowChart(vm: AppViewModel, jobs: List<Job>) {
+private fun FlowChart(vm: AppViewModel, jobs: List<Job>, look: (Job) -> LinkLook?, onTap: (Job) -> Unit) {
     val s = vm.data
     val layers = Rules.layers(jobs, s.links)
     val cellW = 148.dp; val cellH = 76.dp; val gapX = 36.dp; val gapY = 12.dp; val head = 26.dp
@@ -265,20 +333,7 @@ private fun FlowChart(vm: AppViewModel, jobs: List<Job>) {
                 Text(if (l.size > 1) "${c + 1}단계, 병행 ${l.size}" else "${c + 1}단계", style = MaterialTheme.typography.labelMedium, softWrap = false,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.offset(x = (cellW + gapX) * c))
                 l.forEachIndexed { r, j ->
-                    val st = Rules.status(s, j, vm.today)
-                    Column(
-                        Modifier.offset(x = (cellW + gapX) * c, y = head + (cellH + gapY) * r).width(cellW).height(cellH)
-                            .clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                            .border(1.5.dp, statusColor(st), RoundedCornerShape(10.dp))
-                            .clickable { vm.push(Screen.JobDetail(j.id)) }.padding(horizontal = 10.dp, vertical = 6.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(st.label, color = statusColor(st), style = MaterialTheme.typography.labelMedium, softWrap = false)
-                            Spacer(Modifier.weight(1f))
-                            if (!j.done) Hint("${j.due.monthValue}/${j.due.dayOfMonth}")
-                        }
-                        Text(j.what, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                    }
+                    JobNode(vm, j, look(j), Modifier.offset(x = (cellW + gapX) * c, y = head + (cellH + gapY) * r).width(cellW).height(cellH)) { onTap(j) }
                 }
             }
         }

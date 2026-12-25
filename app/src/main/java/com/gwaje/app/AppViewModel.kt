@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
-enum class Tab(val label: String) { HOME("홈"), STATUS("현황"), ISSUES("이슈"), LOGS("로그") }
+enum class Tab(val label: String) { HOME("홈"), STATUS("현황"), ISSUES("이슈"), LOGS("To do·로그") }
 /** 목표 화면의 네 가지 보기. */
 enum class GoalView(val label: String) { SUMMARY("요약"), TIMELINE("타임라인"), FLOW("흐름도"), BOARD("보드") }
 
@@ -28,10 +28,12 @@ sealed interface Screen {
     data class IssueDetail(val id: Long) : Screen
     data class LogDetail(val id: Long) : Screen
     data object NewProject : Screen
-    // goalId 가 있으면 그 목표의 Job 만 고를 수 있다.
-    data class NewJob(val projectId: Long?, val goalId: Long?) : Screen
-    data class NewIssue(val projectId: Long?, val jobId: Long?, val goalId: Long? = null) : Screen
-    data class NewLog(val projectId: Long?, val jobId: Long?, val issueId: Long?, val complete: Boolean, val goalId: Long? = null) : Screen
+    // 등록 화면은 연 위치의 상위 항목을 받는다. 받은 것은 다시 고르지 않는다.
+    data class NewGoals(val projectId: Long) : Screen
+    data class NewJob(val goalId: Long) : Screen
+    data class NewIssue(val jobId: Long?) : Screen
+    /** [todo] 면 기한을 받는 To do, 아니면 로그. */
+    data class NewLog(val todo: Boolean, val jobId: Long? = null, val issueId: Long? = null, val complete: Boolean = false) : Screen
     data class Goals(val projectId: Long) : Screen
     /** null 이면 끝낸 것을 포함한 오늘 목표 전체. */
     data class Tasks(val bucket: Bucket?) : Screen

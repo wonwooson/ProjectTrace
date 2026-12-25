@@ -16,7 +16,7 @@ import com.gwaje.app.domain.*
 @Composable
 fun StatusScreen(vm: AppViewModel) = Page {
     val projects = Rules.byUrgency(vm.data, vm.data.activeProjects, vm.today)
-    if (projects.isEmpty()) Hint("등록된 과제가 없습니다. 홈의 ＋ 버튼으로 등록하세요.")
+    if (projects.isEmpty()) Hint("등록된 과제가 없습니다. ＋ 버튼으로 등록하세요.")
     projects.forEach { SummaryCard(vm, it) }
 }
 

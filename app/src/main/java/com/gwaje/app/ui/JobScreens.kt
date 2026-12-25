@@ -20,7 +20,6 @@ fun JobDetailScreen(vm: AppViewModel, id: Long) {
     val project = s.project(job.projectId) ?: return
     val readOnly = s.locked(job)
     var changing by rememberSaveable { mutableStateOf(false) }
-    var linking by rememberSaveable { mutableStateOf(false) }
     var undoing by rememberSaveable { mutableStateOf(false) }
 
     Page {
@@ -37,30 +36,24 @@ fun JobDetailScreen(vm: AppViewModel, id: Long) {
         if (job.done) Hint("${job.completedAt?.formatTime().orEmpty()} 완료")
         if (!job.canceled && Rules.dueConflict(s, job)) WarnText("이전 Job의 기한이 이 Job보다 늦습니다")
 
-        if (!readOnly) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!job.done) Button(onClick = { vm.push(Screen.NewLog(project.id, id, null, true)) }, shape = RoundedCornerShape(8.dp)) { Text("로그 쓰고 완료") }
-                OutlinedButton(onClick = { vm.push(Screen.NewLog(project.id, id, null, false)) }, shape = RoundedCornerShape(8.dp)) { Text("로그 쓰기") }
-            }
-        }
+        // 이슈, To do, 완료하지 않는 로그는 ＋ 버튼으로 등록한다.
+        if (!readOnly && !job.done) Button(onClick = { vm.push(Screen.NewLog(false, id, complete = true)) }, shape = RoundedCornerShape(8.dp)) { Text("로그 쓰고 완료") }
 
         TargetButton(vm, Kind.JOB, id)
 
         val preds = s.predsOf(id); val succs = s.succsOf(id)
-        SectionTitle("선후 관계") { if (!readOnly && s.jobsOf(project.id).size >= 2) PillButton(onClick = { linking = true }) { Text("관계 추가") } }
-        if (preds.isEmpty() && succs.isEmpty()) Hint("설정된 관계가 없습니다. 다른 Job과 병행할 수 있습니다.")
+        SectionTitle("선후 관계")
+        Hint(if (preds.isEmpty() && succs.isEmpty()) "설정된 관계가 없습니다. 목표 화면의 흐름도에서 연결합니다." else "목표 화면의 흐름도에서 바꿉니다.")
         if (preds.isNotEmpty()) Hint("이전 Job")
-        preds.forEach { j -> LinkRow(vm, job, j, if (readOnly) null else JobLink(j.id, id)) }
+        preds.forEach { j -> LinkRow(vm, job, j, JobLink(j.id, id)) }
         if (succs.isNotEmpty()) Hint("이후 Job")
-        succs.forEach { j -> LinkRow(vm, job, j, if (readOnly) null else JobLink(id, j.id)) }
+        succs.forEach { j -> LinkRow(vm, job, j, JobLink(id, j.id)) }
 
         val issues = s.issuesOfJob(id)
-        SectionTitle("이슈 ${issues.size}") { if (!readOnly) PillButton(onClick = { vm.push(Screen.NewIssue(project.id, id)) }) { Text("이슈 등록") } }
+        SectionTitle("이슈 ${issues.size}")
         issues.asReversed().forEach { i -> IssueRow(s, i, vm.today) { vm.push(Screen.IssueDetail(i.id)) } }
 
-        val logs = s.logs.filter { it.jobId == id && !it.canceled }
-        SectionTitle("로그 ${logs.size}")
-        logs.forEach { l -> LogRow(s, l, vm.today) { vm.push(Screen.LogDetail(l.id)) } }
+        NoteSections(vm, s.logs.filter { it.jobId == id && !it.canceled })
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // 과제나 달성목표 때문에 잠겼으면 여기서 바꿀 수 있는 것이 없다.
             if (!s.isReadOnly(project.id) && s.goal(job.goalId)?.canceled != true) {
@@ -69,7 +62,7 @@ fun JobDetailScreen(vm: AppViewModel, id: Long) {
                     "목록과 계산에서 빠지고 기록은 남습니다. 나중에 되돌릴 수 있습니다.",
                     "이 Job의 이슈 ${issues.size}개도 목록과 경고에서 빠집니다.".takeIf { issues.isNotEmpty() },
                     "더 이상 이 Job을 기다리지 않는 Job: ${jobNames(succs)}".takeIf { succs.isNotEmpty() },
-                    "앞뒤 Job은 자동으로 연결하지 않습니다. 필요하면 Job 화면의 선후 관계에서 연결하세요.".takeIf { preds.isNotEmpty() && succs.isNotEmpty() },
+                    "앞뒤 Job은 자동으로 연결하지 않습니다. 필요하면 목표 화면의 흐름도에서 연결하세요.".takeIf { preds.isNotEmpty() && succs.isNotEmpty() },
                 ).joinToString("\n"))
             }
         }
@@ -86,18 +79,11 @@ fun JobDetailScreen(vm: AppViewModel, id: Long) {
     }
 
     if (changing) DueDialog(vm, job.due, { changing = false }) { r, due, reason -> r.changeDue(id, due, reason) }
-    if (linking) LinkDialog(vm, job) { linking = false }
 }
 
-/** 다른 목표의 Job 이면 목표를 함께 적는다. */
-private fun nameFrom(s: Snapshot, goalId: Long?, j: Job): String =
-    if (j.goalId == goalId) j.what else "${j.what} (다른 목표: ${s.goal(j.goalId)?.text.orEmpty().brief()})"
-
-/** 같은 목표의 Job 부터, 최근에 등록한 순서로. */
-private fun nearFirst(jobs: List<Job>, goalId: Long?): List<Job> = jobs.sortedWith(compareBy({ it.goalId != goalId }, { -it.id }))
-
+/** 같은 목표의 관계는 흐름도에서 바꾼다. 예전에 만든 다른 목표와의 관계는 흐름도에 없으므로 여기서 해제한다. */
 @Composable
-private fun LinkRow(vm: AppViewModel, job: Job, other: Job, link: JobLink?) = Panel({ vm.push(Screen.JobDetail(other.id)) }) {
+private fun LinkRow(vm: AppViewModel, job: Job, other: Job, link: JobLink) = Panel({ vm.push(Screen.JobDetail(other.id)) }) {
     val s = vm.data
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -108,69 +94,43 @@ private fun LinkRow(vm: AppViewModel, job: Job, other: Job, link: JobLink?) = Pa
             Text(other.what)
             if (other.goalId != job.goalId) Hint("다른 목표: ${s.goal(other.goalId)?.text.orEmpty()}")
         }
-        if (link != null) PillButton(onClick = { vm.save<Unit>("관계를 해제했습니다.") { it.unlink(link.pred, link.succ) } }, enabled = !vm.busy) { Text("해제") }
+        if (other.goalId != job.goalId && !s.locked(job)) PillButton(onClick = { vm.save<Unit>("관계를 해제했습니다.") { it.unlink(link.pred, link.succ) } }, enabled = !vm.busy) { Text("해제") }
     }
 }
 
 @Composable
-private fun LinkDialog(vm: AppViewModel, job: Job, onDismiss: () -> Unit) {
+fun NewJobScreen(vm: AppViewModel, goalId: Long) {
     val s = vm.data
-    var after by rememberSaveable { mutableStateOf(false) }
-    var otherId by rememberSaveable { mutableStateOf<Long?>(null) }
-    fun link(other: Long) = if (after) JobLink(job.id, other) else JobLink(other, job.id)
-    // 이미 연결했거나 순환이 되는 Job 은 처음부터 고를 수 없게 한다.
-    val options = nearFirst(s.jobsOf(job.projectId), job.goalId).filter { j -> link(j.id).let { it !in s.links && !Rules.wouldCycle(s.links, it.pred, it.succ) } }
-    val other = options.firstOrNull { it.id == otherId }
-    Confirm("선후 관계 추가", "연결", onDismiss, enabled = other != null && !vm.busy, onConfirm = {
-        if (other != null) link(other.id).let { l -> vm.save<Unit>("선후 관계를 설정했습니다.", { onDismiss() }) { it.link(l.pred, l.succ) } }
-    }) {
-        Text(job.what)
-        Choice(listOf("이전 Job", "이후 Job"), if (after) 1 else 0) { after = it == 1; otherId = null }
-        Picker(if (after) "이 Job이 끝난 뒤에 할 Job" else "이 Job보다 먼저 끝나야 하는 Job", other, options, { nameFrom(s, job.goalId, it) }, "연결할 수 있는 Job이 없습니다") { otherId = it.id }
-    }
-}
-
-@Composable
-fun NewJobScreen(vm: AppViewModel, initialProject: Long?, initialGoal: Long?) {
-    val s = vm.data
-    var projectId by rememberSaveable { mutableStateOf(initialProject) }
-    var goalId by rememberSaveable { mutableStateOf(initialGoal) }
+    val goal = s.goal(goalId) ?: return
+    val jobs = s.jobsOfGoal(goalId)
     var what by rememberSaveable { mutableStateOf("") }
     var due by rememberSaveable { mutableStateOf(vm.today.plusDays(7)) }
     // null 이면 아직 고르지 않은 상태로, 같은 목표에서 가장 최근에 등록한 Job 을 쓴다.
     var predIds by rememberSaveable { mutableStateOf<List<Long>?>(null) }
-
-    val goals = projectId?.let { s.goalsOf(it) }.orEmpty()
-    val goal = goals.firstOrNull { it.id == goalId } ?: goals.singleOrNull()
-    val jobs = projectId?.let { s.jobsOf(it) }.orEmpty()
-    val preds = predIds?.let { ids -> jobs.filter { it.id in ids } } ?: jobs.filter { it.goalId == goal?.id }.takeLast(1)
+    val preds = predIds?.let { ids -> jobs.filter { it.id in ids } } ?: jobs.takeLast(1)
     // 이전 Job 이 모두 같으면 같은 때에 시작할 수 있다.
-    val together = jobs.filter { j -> j.goalId == goal?.id && !j.done && s.predsOf(j.id).map { it.id }.toSet() == preds.map { it.id }.toSet() }
+    val together = jobs.filter { j -> !j.done && s.predsOf(j.id).map { it.id }.toSet() == preds.map { it.id }.toSet() }
 
     Page {
-        Picker("과제", s.project(projectId), s.activeProjects, { it.name }, "먼저 과제를 등록하세요") {
-            if (projectId != it.id) { projectId = it.id; goalId = null; predIds = null }
-        }
-        Picker("달성목표", goal, goals, { it.text }, if (projectId == null) "과제를 먼저 선택하세요" else "과제에 달성목표를 먼저 추가하세요") { goalId = it.id }
+        Hint("${s.project(goal.projectId)?.name.orEmpty()} > ${goal.text}")
         Field("무엇을", what, { what = it }, lines = 2)
         DateField("언제까지", due) { due = it }
-        if (goal != null && jobs.isNotEmpty()) {
-            MultiPicker("이전 Job (여러 개 선택 가능)", preds, nearFirst(jobs, goal.id), { it.what.brief() }, { nameFrom(s, goal.id, it) }, "없음") { j ->
+        if (jobs.isNotEmpty()) {
+            MultiPicker("이전 Job (여러 개 선택 가능)", preds, jobs.asReversed(), { it.what.brief() }, { it.what }, "없음") { j ->
                 val now = preds.map { it.id }
                 predIds = if (j.id in now) now - j.id else now + j.id
             }
             Hint(
                 (if (preds.isEmpty()) "다른 Job을 기다리지 않고 시작합니다." else "${jobNames(preds)} 완료 후 시작합니다.") +
                     (if (together.isEmpty()) "" else " ${jobNames(together)}도 같은 때에 시작할 수 있습니다.") +
-                    " 나중에 Job 화면의 선후 관계에서 바꿀 수 있습니다."
+                    " 나중에 흐름도에서 바꿀 수 있습니다."
             )
             preds.filter { !it.done && it.due.isAfter(due) }.forEach { WarnText("'${it.what.brief()}'의 기한(${it.due})이 이 Job보다 늦습니다") }
         }
         Hint("등록 후 내용은 고칠 수 없고, 기한은 사유를 남기고 바꿀 수 있습니다.")
-        SaveButton("Job 등록", goal != null && what.isNotBlank() && !vm.busy) {
-            val g = goal?.id
+        SaveButton("Job 등록", what.isNotBlank() && !vm.busy) {
             val ids = preds.map { it.id }
-            if (g != null) vm.save<Long>("Job을 등록했습니다.", { vm.pop() }) { it.createJob(g, what, due, ids) }
+            vm.save<Long>("Job을 등록했습니다.", { vm.pop() }) { it.createJob(goalId, what, due, ids) }
         }
     }
 }

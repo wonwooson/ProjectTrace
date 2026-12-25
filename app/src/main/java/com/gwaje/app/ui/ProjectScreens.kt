@@ -37,7 +37,7 @@ fun ProjectDetailScreen(vm: AppViewModel, id: Long) {
         }
         val goals = s.goalsOf(id)
         SectionTitle("달성목표 ${goals.size}") { PillButton(onClick = { vm.push(Screen.Goals(id)) }) { Text("목표 관리") } }
-        if (goals.isEmpty()) Hint("Job을 등록하려면 달성목표가 먼저 필요합니다.")
+        if (goals.isEmpty()) Hint(if (p.ended) "등록한 달성목표가 없습니다." else "＋ 버튼으로 달성목표를 등록하세요. Job은 목표 안에서 등록합니다.")
         goals.forEach { goal ->
             Panel({ vm.push(Screen.GoalDetail(goal.id)) }) {
                 Text(goal.text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -80,7 +80,7 @@ private fun ProjectStateButton(vm: AppViewModel, p: Project) {
                 val check = Rules.closeCheck(s, p.id)
                 val stopped = check.kind == CloseKind.STOPPED
                 val left = listOfNotNull("Job ${check.openJobs}개".takeIf { check.openJobs > 0 }, "이슈 ${check.openIssues}개".takeIf { check.openIssues > 0 },
-                    "할 일 로그 ${check.openLogs}개".takeIf { check.openLogs > 0 })
+                    "To do ${check.openLogs}개".takeIf { check.openLogs > 0 })
                 ReasonDialog(
                     "과제를 마칠까요?", "마치기",
                     p.name + "\n" + when {
@@ -118,20 +118,18 @@ private fun ManageRow(vm: AppViewModel, p: Project) = Panel({ vm.push(Screen.Pro
     }
 }
 
-/** 달성목표의 추가, 취소, 되돌리기를 모은 화면. */
+/** 달성목표의 취소와 되돌리기. 등록은 과제 화면의 ＋ 버튼으로 한다. */
 @Composable
 fun GoalsScreen(vm: AppViewModel, projectId: Long) {
     val s = vm.data
     val p = s.project(projectId) ?: return
     val goals = s.goalsOf(projectId)
     val canceled = s.canceledGoalsOf(projectId)
-    var adding by rememberSaveable { mutableStateOf(false) }
     var target by rememberSaveable { mutableStateOf<Long?>(null) }
     Page {
         Hint(p.name)
         if (p.ended) EndBadge(p, ", 조회만 가능")
-        SectionTitle("달성목표 ${goals.size}") { if (!p.ended) PillButton(onClick = { adding = true }) { Text("목표 추가") } }
-        if (goals.isEmpty()) Hint("Job을 등록하려면 달성목표가 먼저 필요합니다.")
+        SectionTitle("달성목표 ${goals.size}")
         goals.forEach { g ->
             val jobs = s.jobsOfGoal(g.id).size
             GoalRow(g, if (jobs == 0) "Job 없음" else "Job $jobs" + if (p.ended) "" else ", 취소하려면 Job을 먼저 취소하세요") {
@@ -145,15 +143,6 @@ fun GoalsScreen(vm: AppViewModel, projectId: Long) {
     }
     s.goal(target)?.let { g ->
         CancelDialog(vm, Kind.GOAL, g.id, g.canceled, if (g.canceled) "" else "${g.text}\n목록에서 빠지고 기록은 남습니다. 나중에 되돌릴 수 있습니다.") { target = null }
-    }
-    if (adding) {
-        var text by rememberSaveable { mutableStateOf("") }
-        Confirm("달성목표 추가", "저장", { adding = false }, enabled = text.isNotBlank() && !vm.busy, onConfirm = {
-            vm.save<Long>("달성목표를 추가했습니다.", { adding = false }) { it.addGoal(projectId, text) }
-        }) {
-            Field("달성목표", text, { text = it }, lines = 2)
-            Hint("저장한 뒤에는 고칠 수 없습니다. 잘못 추가했으면 취소하고 다시 추가하세요.")
-        }
     }
 }
 
@@ -169,29 +158,39 @@ private fun GoalRow(g: Goal, note: String, onClick: (() -> Unit)? = null, action
 }
 
 @Composable
+fun NewGoalsScreen(vm: AppViewModel, projectId: Long) {
+    val p = vm.data.project(projectId) ?: return
+    var text by rememberSaveable { mutableStateOf("") }
+    Page {
+        Hint(p.name)
+        Field("달성목표 (한 줄에 하나)", text, { text = it }, lines = 4)
+        Hint("등록한 뒤에는 고칠 수 없습니다. 잘못 등록했으면 '목표 관리'에서 취소하고 다시 등록하세요.")
+        SaveButton("목표 등록", text.isNotBlank() && !vm.busy) {
+            vm.save<Unit>("달성목표를 등록했습니다.", { vm.pop() }) { it.addGoals(projectId, text.lines()) }
+        }
+    }
+}
+
+@Composable
 fun NewProjectScreen(vm: AppViewModel) {
     var name by rememberSaveable { mutableStateOf("") }
     var purpose by rememberSaveable { mutableStateOf("") }
     var start by rememberSaveable { mutableStateOf(vm.today) }
-    var goals by rememberSaveable { mutableStateOf("") }
     var confirming by rememberSaveable { mutableStateOf(false) }
     Page {
         Field("과제명", name, { name = it })
         Field("진행 목적", purpose, { purpose = it }, lines = 3)
         DateField("과제 시작일", start) { start = it }
-        Field("달성목표 (한 줄에 하나, 나중에 추가 가능)", goals, { goals = it }, lines = 3)
         SaveButton("내용 확인", name.isNotBlank() && purpose.isNotBlank()) { confirming = true }
     }
     if (confirming) {
-        val list = goals.lines().map { it.trim() }.filter { it.isNotEmpty() }
         Confirm("이대로 등록할까요?", "등록", { confirming = false }, enabled = !vm.busy, onConfirm = {
-            vm.save<Long>("과제를 등록했습니다.", { id -> vm.pop(); vm.push(Screen.ProjectDetail(id)) }) { it.createProject(name, purpose, start, list) }
+            vm.save<Long>("과제를 등록했습니다.", { id -> vm.pop(); vm.push(Screen.ProjectDetail(id)) }) { it.createProject(name, purpose, start, emptyList()) }
         }) {
             Text(name.trim(), fontWeight = FontWeight.SemiBold)
             Text(purpose.trim())
             Text("시작일 $start")
-            list.forEachIndexed { i, g -> Text("목표 ${i + 1}. $g") }
-            WarnText("등록 후에는 수정할 수 없습니다. 달성목표만 추가할 수 있습니다.")
+            WarnText("등록 후에는 수정할 수 없습니다. 달성목표는 등록한 뒤 과제 화면에서 추가합니다.")
         }
     }
 }

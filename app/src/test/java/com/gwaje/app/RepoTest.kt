@@ -50,11 +50,15 @@ class RepoTest {
         ok("project+goals", r.snapshot().let { it.projects.size == 2 && it.goalsOf(p).size == 2 && it.project(p)!!.name == "과제" })
         rejects("blank purpose", "진행 목적") { r.createProject("a", " ", d, emptyList()) }
         ok("rollback leaves nothing", r.snapshot().projects.size == 2)
-        val a = r.createJob(1, "A", d, emptyList()); val b = r.createJob(1, "B", d.plusDays(3), listOf(a)); val c = r.createJob(2, "C", d.plusDays(3), listOf(a))
+        val a = r.createJob(1, "A", d, emptyList()); val b = r.createJob(1, "B", d.plusDays(3), listOf(a)); val c = r.createJob(2, "C", d.plusDays(3), emptyList())
         val o = r.createJob(3, "other", d, emptyList())
         ok("preds", r.snapshot().predsOf(b).map { it.id } == listOf(a))
-        rejects("cycle", "순환") { r.link(b, a) }; rejects("cross project", "같은 과제") { r.link(a, o) }; rejects("dup link", "이미 연결") { r.link(a, b) }
-        r.unlink(a, c); ok("unlink", r.snapshot().predsOf(c).isEmpty()); r.link(a, c); ok("relink", r.snapshot().predsOf(c).size == 1)
+        rejects("cycle", "순환") { r.link(b, a) }; rejects("cross project", "같은 목표") { r.link(a, o) }; rejects("cross goal", "같은 목표") { r.link(a, c) }; rejects("cross goal on create", "같은 목표") { r.createJob(2, "D", d, listOf(a)) }; rejects("dup link", "이미 연결") { r.link(a, b) }
+        r.unlink(a, b); ok("unlink", r.snapshot().predsOf(b).isEmpty()); r.link(a, b); ok("relink", r.snapshot().predsOf(b).size == 1)
+        db.execSQL("INSERT INTO job_link(pred_id,succ_id,created_at) VALUES($a,$c,1)")
+        ok("old cross goal link stays", r.snapshot().predsOf(c).map { it.id } == listOf(a)); r.unlink(a, c); ok("old cross goal link can be removed", r.snapshot().predsOf(c).isEmpty())
+        r.addGoals(p, listOf(" g3 ", "", "g4")); ok("several goals", r.snapshot().goalsOf(p).map { it.text } == listOf("g1", "g2", "g3", "g4"))
+        rejects("no goal text", "달성목표") { r.addGoals(p, listOf(" ", "")) }
         rejects("due without reason", "사유") { r.changeDue(a, d.plusDays(1), " ") }
         r.changeDue(a, d.plusDays(1), "부품 지연")
         ok("due history", r.events().first().let { it.oldValue == "2026-12-24" && it.newValue == "2026-12-25" && it.reason == "부품 지연" && it.code == "J-001" })
@@ -93,6 +97,6 @@ class RepoTest {
         ok("data intact after added column", r.snapshot() == s3); ok("backup files", r.autoBackups().size >= 2)
         h.close()
         assertEquals("실패한 항목", emptyList<String>(), failed)
-        assertEquals("확인한 항목 수", 45, checked)
+        assertEquals("확인한 항목 수", 51, checked)
     }
 }

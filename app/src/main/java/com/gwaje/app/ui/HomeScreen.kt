@@ -29,7 +29,7 @@ fun HomeScreen(vm: AppViewModel) {
         if (s.activeProjects.isEmpty()) {
             Panel {
                 Text("첫 과제를 등록하세요", style = MaterialTheme.typography.titleMedium)
-                Hint("과제 > 달성목표 > Job 순서로 만들면 이 화면에 할 일과 마감이 모입니다. 로그는 과제 없이도 바로 쓸 수 있습니다.")
+                Hint("과제 > 달성목표 > Job 순서로 만들면 이 화면에 할 일과 마감이 모입니다. To do와 로그는 과제 없이도 바로 쓸 수 있습니다.")
                 Button(onClick = { vm.push(Screen.NewProject) }, shape = RoundedCornerShape(8.dp)) { Text("과제 등록") }
             }
         }
@@ -106,7 +106,7 @@ private fun TaskRow(vm: AppViewModel, t: Task) {
     }
     Panel({ vm.push(when (t.kind) { Kind.JOB -> Screen.JobDetail(t.id); Kind.ISSUE -> Screen.IssueDetail(t.id); else -> Screen.LogDetail(t.id) }) }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Hint(if (t.kind == Kind.ISSUE && !t.done) "이슈 ${s.issue(t.id)!!.stage.label}" else t.kind.label)
+            Hint(if (t.kind == Kind.ISSUE && !t.done) "이슈 ${s.issue(t.id)!!.stage.label}" else s.log(t.id)?.label?.takeIf { t.kind == Kind.LOG } ?: t.kind.label)
             if (t.done) Badge("완료", statusColor(JobStatus.DONE))
             if (t.missed) Badge("목표 미완료", MaterialTheme.colorScheme.error)
             Spacer(Modifier.weight(1f))

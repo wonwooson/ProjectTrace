@@ -16,86 +16,98 @@ import com.gwaje.app.domain.*
 fun LogListScreen(vm: AppViewModel) {
     val s = vm.data
     var filter by rememberSaveable { mutableStateOf(0) }
-    val all = s.activeLogs
-    val unlinked = all.filter { !it.linked }
-    val list = if (filter == 1) unlinked else all
+    val (todos, logs) = s.activeLogs.partition { it.todo }
+    // 마친 과제에 남은 To do 는 더 할 수 없으므로 끝난 쪽에 둔다.
+    val (open, ended) = todos.partition { !it.done && !s.locked(it) }
+    val unlinked = s.activeLogs.filter { !it.linked }
     var limit by rememberSaveable { mutableStateOf(100) }
+    var showEnded by rememberSaveable { mutableStateOf(false) }
     var showCanceled by rememberSaveable { mutableStateOf(false) }
+    val row = @Composable { l: LogEntry -> LogRow(s, l, vm.today) { vm.push(Screen.LogDetail(l.id)) } }
     Page {
-        Choice(listOf("전체 ${all.size}", "미연결 ${unlinked.size}"), filter) { filter = it }
-        if (list.isEmpty()) Hint(if (filter == 1) "미연결 로그가 없습니다." else "로그가 없습니다. ＋ 버튼으로 바로 기록하세요.")
-        list.take(limit).groupBy { it.date }.forEach { (date, logs) ->
-            SectionTitle(if (date == vm.today) "$date 오늘" else date.toString())
-            logs.forEach { l -> LogRow(s, l, vm.today) { vm.push(Screen.LogDetail(l.id)) } }
+        Choice(listOf("To do ${open.size}", "로그 ${logs.size}", "미연결 ${unlinked.size}"), filter) { filter = it }
+        if (filter == 0) {
+            if (open.isEmpty()) Hint("남은 To do가 없습니다. ＋ 버튼으로 등록하세요.")
+            open.sortedBy { it.due }.forEach { row(it) }
+            if (ended.isNotEmpty()) {
+                PillButton(onClick = { showEnded = !showEnded }) { Text("끝난 To do ${ended.size}" + if (showEnded) " 접기" else " 펼치기") }
+                if (showEnded) ended.take(limit).forEach { row(it) }
+            }
+        } else {
+            val list = if (filter == 1) logs else unlinked
+            if (list.isEmpty()) Hint(if (filter == 1) "로그가 없습니다. ＋ 버튼으로 바로 기록하세요." else "Job이나 이슈에 연결하지 않은 것이 없습니다.")
+            list.take(limit).groupBy { it.date }.forEach { (date, l) ->
+                SectionTitle(if (date == vm.today) "$date 오늘" else date.toString())
+                l.forEach { row(it) }
+            }
         }
-        if (list.size > limit) PillButton(onClick = { limit += 100 }) { Text("이전 로그 더 보기") }
-        // 과제에 속하지 않은 로그는 과제 화면에서 찾을 수 없으므로 여기서 보여준다.
+        if ((if (filter == 0) (if (showEnded) ended.size else 0) else if (filter == 1) logs.size else unlinked.size) > limit)
+            PillButton(onClick = { limit += 100 }) { Text("더 보기") }
+        // 과제에 속하지 않은 것은 과제 화면에서 찾을 수 없으므로 여기서 보여준다.
         val canceled = s.canceledFreeLogs
         if (canceled.isNotEmpty()) {
-            PillButton(onClick = { showCanceled = !showCanceled }) { Text("취소한 로그 ${canceled.size}") }
-            if (showCanceled) canceled.forEach { l -> LogRow(s, l, vm.today) { vm.push(Screen.LogDetail(l.id)) } }
+            PillButton(onClick = { showCanceled = !showCanceled }) { Text("취소한 항목 ${canceled.size}") }
+            if (showCanceled) canceled.forEach { row(it) }
         }
     }
 }
 
-/** 과제를 먼저 고르고, 그 안의 Job 또는 이슈를 고른다. [goalId] 가 그 과제의 목표면 그 목표의 것만 보여준다. */
+/** 과제를 먼저 고르고, 그 안의 Job 또는 이슈를 고른다. */
 @Composable
-private fun TargetPicker(s: Snapshot, goalId: Long?, projectId: Long?, jobId: Long?, issueId: Long?, onChange: (Long?, Long?, Long?) -> Unit) {
+private fun TargetPicker(s: Snapshot, projectId: Long?, jobId: Long?, issueId: Long?, onChange: (Long?, Long?, Long?) -> Unit) {
     var byIssue by rememberSaveable { mutableStateOf(issueId != null) }
     Picker("과제", s.project(projectId), s.activeProjects, { it.name }, "등록된 과제가 없습니다") { if (it.id != projectId) onChange(it.id, null, null) }
     if (projectId == null) return
-    val goal = s.goal(goalId)?.takeIf { it.projectId == projectId }
-    goal?.let { Hint("달성목표: ${it.text}") }
     Choice(listOf("Job", "이슈"), if (byIssue) 1 else 0) { byIssue = it == 1; onChange(projectId, null, null) }
-    if (byIssue) Picker("이슈", s.issue(issueId), goal?.let { s.issuesOfGoal(it.id) } ?: s.issuesOf(projectId), { it.problem }, "등록된 이슈가 없습니다") { onChange(projectId, null, it.id) }
-    else Picker("Job", s.job(jobId), goal?.let { s.jobsOfGoal(it.id) } ?: s.jobsOf(projectId), { it.what }, "등록된 Job이 없습니다") { onChange(projectId, it.id, null) }
+    if (byIssue) Picker("이슈", s.issue(issueId), s.issuesOf(projectId), { it.problem }, "등록된 이슈가 없습니다") { onChange(projectId, null, it.id) }
+    else Picker("Job", s.job(jobId), s.jobsOf(projectId), { it.what }, "등록된 Job이 없습니다") { onChange(projectId, it.id, null) }
 }
 
+/** To do 와 로그의 등록 화면. Job 이나 이슈에서 열었으면 그곳에 바로 연결하고, 아니면 연결은 선택이다. */
 @Composable
 fun NewLogScreen(vm: AppViewModel, init: Screen.NewLog) {
     val s = vm.data
+    val fixed = init.jobId != null || init.issueId != null
     var text by rememberSaveable { mutableStateOf("") }
     var date by rememberSaveable { mutableStateOf(vm.today) }
-    var projectId by rememberSaveable { mutableStateOf(init.projectId) }
+    var projectId by rememberSaveable { mutableStateOf<Long?>(null) }
     var jobId by rememberSaveable { mutableStateOf(init.jobId) }
     var issueId by rememberSaveable { mutableStateOf(init.issueId) }
     var complete by rememberSaveable { mutableStateOf(init.complete) }
     var confirming by rememberSaveable { mutableStateOf(false) }
-    var hasDue by rememberSaveable { mutableStateOf(false) }
-    var due by rememberSaveable { mutableStateOf(vm.today) }
     val job = s.job(jobId)
-    val completing = complete && job != null && !job.done
+    // Job 은 로그로만 완료한다.
+    val canComplete = !init.todo && job != null && !job.done
+    val completing = complete && canComplete
     val save = {
-        vm.save<Long>(if (completing) "로그를 등록하고 Job을 완료했습니다." else "로그를 등록했습니다.", { confirming = false; vm.pop() }) {
-            it.addLog(text, date, jobId, issueId, completing, due.takeIf { hasDue && !completing })
+        vm.save<Long>(if (init.todo) "To do를 등록했습니다." else if (completing) "로그를 등록하고 Job을 완료했습니다." else "로그를 등록했습니다.", { confirming = false; vm.pop() }) {
+            if (init.todo) it.addLog(text, vm.today, jobId, issueId, false, date) else it.addLog(text, date, jobId, issueId, completing)
         }
     }
 
     Page {
-        Field("한 일 또는 할 일", text, { text = it }, lines = 5)
-        DateField("날짜", date) { date = it }
-        // Job 을 완료하는 로그는 이미 한 일이므로 기한을 받지 않는다.
-        if (!completing) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("기한이 있는 할 일", modifier = Modifier.weight(1f))
-                Switch(checked = hasDue, onCheckedChange = { hasDue = it })
+        if (fixed) {
+            val issue = s.issue(init.issueId)
+            s.job(init.jobId ?: issue?.jobId)?.let { Hint(jobPath(s, it) + (issue?.let { i -> " > ${i.problem.brief()}" } ?: "")) }
+        }
+        Field(if (init.todo) "할 일" else "한 일", text, { text = it }, lines = if (init.todo) 2 else 5)
+        DateField(if (init.todo) "언제까지" else "날짜", date) { date = it }
+        if (!fixed) {
+            SectionTitle("연결 (나중에 해도 됩니다)") {
+                if (projectId != null) PillButton(onClick = { projectId = null; jobId = null; issueId = null; complete = false }) { Text("연결 안 함") }
             }
-            if (hasDue) DateField("기한", due) { due = it }
+            // 연결을 비우면 선택 단계도 처음부터 다시 시작한다.
+            key(projectId == null) {
+                TargetPicker(s, projectId, jobId, issueId) { p, j, i -> projectId = p; jobId = j; issueId = i; if (j == null) complete = false }
+            }
+            if (projectId != null && jobId == null && issueId == null) Hint("Job이나 이슈를 고르지 않으면 미연결로 저장됩니다.")
         }
-        SectionTitle("연결 (나중에 해도 됩니다)") {
-            if (projectId != null) PillButton(onClick = { projectId = null; jobId = null; issueId = null; complete = false }) { Text("연결 안 함") }
-        }
-        // 연결을 비우면 선택 단계도 처음부터 다시 시작한다.
-        key(projectId == null) {
-            TargetPicker(s, init.goalId, projectId, jobId, issueId) { p, j, i -> projectId = p; jobId = j; issueId = i; if (j == null) complete = false }
-        }
-        if (projectId != null && jobId == null && issueId == null) Hint("Job이나 이슈를 고르지 않으면 미연결 로그로 저장됩니다.")
-        if (job != null && !job.done) Row(verticalAlignment = Alignment.CenterVertically) {
+        if (canComplete) Row(verticalAlignment = Alignment.CenterVertically) {
             Text("이 로그로 Job 완료", modifier = Modifier.weight(1f))
             Switch(checked = complete, onCheckedChange = { complete = it })
         }
-        Hint("로그 내용은 등록 후 고칠 수 없습니다. 바로잡을 내용은 새 로그로 남기세요.")
-        SaveButton(if (completing) "저장하고 Job 완료" else "로그 등록", text.isNotBlank() && !vm.busy) { if (completing) confirming = true else save() }
+        Hint(if (init.todo) "내용은 등록 후 고칠 수 없고, 기한은 사유를 남기고 바꿀 수 있습니다." else "로그 내용은 등록 후 고칠 수 없습니다. 바로잡을 내용은 새 로그로 남기세요.")
+        SaveButton(if (init.todo) "To do 등록" else if (completing) "저장하고 Job 완료" else "로그 등록", text.isNotBlank() && !vm.busy) { if (completing) confirming = true else save() }
     }
     if (confirming && job != null) {
         Confirm("Job을 완료할까요?", "완료", { confirming = false }, enabled = !vm.busy, onConfirm = { save() }) {
@@ -131,7 +143,7 @@ fun LogDetailScreen(vm: AppViewModel, id: Long) {
             log.doneAt?.let { Hint("${it.formatTime()} 완료") } ?: if (!log.canceled) DueText(log.due, vm.today) else Unit
             Spacer(Modifier.weight(1f))
             if (!readOnly && !log.done) PillButton(onClick = { changing = true }) { Text("기한 변경") }
-        } else if (!readOnly && !completedBy) PillButton(onClick = { changing = true }) { Text("기한 넣기") }
+        } else if (!readOnly && !completedBy) PillButton(onClick = { changing = true }) { Text("To do로 바꾸기") }
         if (log.due != null && !log.done && !readOnly) {
             Button(onClick = { vm.save<Unit>("완료했습니다.") { it.completeLog(id) } }, enabled = !vm.busy, shape = RoundedCornerShape(8.dp)) { Text("완료") }
             TargetButton(vm, Kind.LOG, id)
@@ -149,10 +161,10 @@ fun LogDetailScreen(vm: AppViewModel, id: Long) {
                 var p by rememberSaveable { mutableStateOf(s.projectOf(log)?.id) }
                 var j by rememberSaveable { mutableStateOf(log.jobId) }
                 var i by rememberSaveable { mutableStateOf(log.issueId) }
-                TargetPicker(s, null, p, j, i) { a, b, c -> p = a; j = b; i = c }
+                TargetPicker(s, p, j, i) { a, b, c -> p = a; j = b; i = c }
                 SaveButton("연결 저장", (j != null || i != null) && (j != log.jobId || i != log.issueId) && !vm.busy) {
                     val job = j; val issue = i
-                    vm.save<Unit>("로그를 연결했습니다.", { linking = false }) { it.linkLog(id, job, issue) }
+                    vm.save<Unit>("연결했습니다.", { linking = false }) { it.linkLog(id, job, issue) }
                 }
             }
         }
@@ -164,7 +176,7 @@ fun LogDetailScreen(vm: AppViewModel, id: Long) {
         }
     }
     if (changing) DueDialog(vm, log.due, { changing = false }) { r, d, reason -> r.changeLogDue(id, d, reason) }
-    if (undoing) ReasonDialog("로그 완료를 되돌릴까요?", "완료 되돌리기", "다시 할 일로 표시됩니다.", true, vm.busy, { undoing = false }) { r ->
+    if (undoing) ReasonDialog("To do 완료를 되돌릴까요?", "완료 되돌리기", "다시 할 일로 셉니다.", true, vm.busy, { undoing = false }) { r ->
         vm.save<Unit>("완료를 되돌렸습니다.", { undoing = false }) { it.undoLog(id, r) }
     }
 }

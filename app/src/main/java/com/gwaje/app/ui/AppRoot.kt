@@ -38,6 +38,7 @@ fun AppRoot(vm: AppViewModel) {
     val snackbar = remember { SnackbarHostState() }
     val holder = rememberSaveableStateHolder()
     var adding by remember { mutableStateOf(false) }
+    val adds = if (vm.loaded) addsAt(vm, screen) else emptyList()
 
     NotificationPermission()
     LaunchedEffect(vm.message) {
@@ -82,10 +83,10 @@ fun AppRoot(vm: AppViewModel) {
             }
         },
         floatingActionButton = {
-            val goal = vm.data.goal((screen as? Screen.GoalDetail)?.id)
-            // 현황과 과제는 고르기만 하는 단계라 등록 버튼을 두지 않는다.
-            if (((top == null && vm.tab != Tab.STATUS) || (goal != null && !goal.canceled && !vm.data.isReadOnly(goal.projectId))) && vm.loaded)
-                FloatingActionButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, contentDescription = "등록") }
+            // 등록할 것이 하나면 묻지 않고 바로 연다.
+            if (adds.isNotEmpty()) FloatingActionButton(onClick = { adds.singleOrNull()?.let { vm.push(it.target) } ?: run { adding = true } }) {
+                Icon(Icons.Filled.Add, contentDescription = adds.singleOrNull()?.let { "${it.name} 등록" } ?: "등록")
+            }
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
@@ -105,8 +106,9 @@ fun AppRoot(vm: AppViewModel) {
                     is Screen.IssueDetail -> IssueDetailScreen(vm, screen.id)
                     is Screen.LogDetail -> LogDetailScreen(vm, screen.id)
                     is Screen.NewProject -> NewProjectScreen(vm)
-                    is Screen.NewJob -> NewJobScreen(vm, screen.projectId, screen.goalId)
-                    is Screen.NewIssue -> NewIssueScreen(vm, screen)
+                    is Screen.NewGoals -> NewGoalsScreen(vm, screen.projectId)
+                    is Screen.NewJob -> NewJobScreen(vm, screen.goalId)
+                    is Screen.NewIssue -> NewIssueScreen(vm, screen.jobId)
                     is Screen.NewLog -> NewLogScreen(vm, screen)
                     is Screen.Goals -> GoalsScreen(vm, screen.projectId)
                     is Screen.Tasks -> TaskListScreen(vm, screen.bucket)
@@ -121,26 +123,40 @@ fun AppRoot(vm: AppViewModel) {
     }
 
     if (adding) {
-        val goal = vm.data.goal((screen as? Screen.GoalDetail)?.id)
-        val project = goal?.projectId
         ModalBottomSheet(onDismissRequest = { adding = false }) {
-            val items = listOf(
-                Triple("로그", "내용만 써도 저장됩니다", Screen.NewLog(project, null, null, false, goal?.id)),
-                Triple("이슈", "Job을 선택하고 문제점을 기록", Screen.NewIssue(project, null, goal?.id)),
-                Triple("Job", "무엇을, 언제까지", Screen.NewJob(project, goal?.id)),
-                Triple("과제", "과제명, 진행 목적, 시작일", Screen.NewProject),
-            )
-            items.filter { project == null || it.third != Screen.NewProject }.forEach { (name, desc, target) ->
+            adds.forEach { (name, desc, target) ->
                 Row(
                     Modifier.fillMaxWidth().clickable { adding = false; vm.push(target) }.padding(horizontal = 24.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(64.dp))
+                    Text(name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(72.dp))
                     Hint(desc)
                 }
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+}
+
+private data class Add(val name: String, val desc: String, val target: Screen)
+
+/** ＋ 버튼으로 등록할 수 있는 것. 지금 있는 단계의 바로 아래 항목만 둔다. */
+private fun addsAt(vm: AppViewModel, screen: Screen?): List<Add> {
+    val s = vm.data
+    fun notes(jobId: Long?, issueId: Long?) = listOf(
+        Add("To do", "기한까지 할 일", Screen.NewLog(true, jobId, issueId)), Add("로그", "한 일의 기록", Screen.NewLog(false, jobId, issueId)),
+    )
+    return when (screen) {
+        null -> when (vm.tab) {
+            Tab.HOME, Tab.LOGS -> notes(null, null)
+            Tab.STATUS -> listOf(Add("과제", "", Screen.NewProject))
+            Tab.ISSUES -> listOf(Add("이슈", "", Screen.NewIssue(null)))
+        }
+        is Screen.ProjectDetail -> if (s.isReadOnly(screen.id)) emptyList() else listOf(Add("목표", "", Screen.NewGoals(screen.id)))
+        is Screen.GoalDetail -> s.goal(screen.id)?.takeIf { !it.canceled && !s.isReadOnly(it.projectId) }?.let { listOf(Add("Job", "", Screen.NewJob(it.id))) }.orEmpty()
+        is Screen.JobDetail -> s.job(screen.id)?.takeIf { !s.locked(it) }?.let { listOf(Add("이슈", "해결할 문제점", Screen.NewIssue(it.id))) + notes(it.id, null) }.orEmpty()
+        is Screen.IssueDetail -> s.issue(screen.id)?.takeIf { !s.locked(it) }?.let { notes(null, it.id) }.orEmpty()
+        else -> emptyList()
     }
 }
 
@@ -163,11 +179,12 @@ private fun title(vm: AppViewModel, screen: Screen?): String = when (screen) {
     is Screen.GoalDetail -> "달성목표"
     is Screen.JobDetail -> "Job"
     is Screen.IssueDetail -> "이슈"
-    is Screen.LogDetail -> "로그"
+    is Screen.LogDetail -> vm.data.log(screen.id)?.label ?: "로그"
     is Screen.NewProject -> "과제 등록"
+    is Screen.NewGoals -> "목표 등록"
     is Screen.NewJob -> "Job 등록"
     is Screen.NewIssue -> "이슈 등록"
-    is Screen.NewLog -> "로그 등록"
+    is Screen.NewLog -> if (screen.todo) "To do 등록" else "로그 등록"
     is Screen.Goals -> "목표 관리"
     is Screen.Tasks -> screen.bucket?.label ?: "오늘 목표"
     is Screen.ManageProjects -> "과제 관리"

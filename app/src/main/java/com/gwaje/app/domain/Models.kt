@@ -76,9 +76,11 @@ data class Issue(
 data class LogEntry(
     val id: Long, val text: String, val date: LocalDate, val createdAt: Long,
     val jobId: Long?, val issueId: Long?, val canceledAt: Long? = null,
-    /** 기한이 있는 로그만 업무로 센다. */
+    /** 기한이 있으면 To do, 없으면 로그다. To do 만 업무로 센다. */
     val due: LocalDate? = null, val doneAt: Long? = null,
 ) {
+    val todo get() = due != null
+    val label get() = if (todo) "To do" else Kind.LOG.label
     val done get() = doneAt != null
     val canceled get() = canceledAt != null
     val code get() = Kind.LOG.code(id)

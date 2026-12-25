@@ -37,7 +37,7 @@ fun IssueDetailScreen(vm: AppViewModel, id: Long) {
     var changing by rememberSaveable { mutableStateOf(false) }
 
     Page {
-        Hint("${s.project(job.projectId)?.name.orEmpty()} > ${job.what}")
+        Hint(jobPath(s, job))
         if (issue.canceled) CanceledBadge()
         LockHint(s, job)
 
@@ -63,11 +63,7 @@ fun IssueDetailScreen(vm: AppViewModel, id: Long) {
             vm.save<Unit>("확인을 저장했습니다.") { it.saveCheck(id, t, d) }
         }
 
-        val logs = s.logs.filter { it.issueId == id && !it.canceled }
-        SectionTitle("로그 ${logs.size}") {
-            if (!readOnly) PillButton(onClick = { vm.push(Screen.NewLog(job.projectId, null, id, false)) }) { Text("로그 쓰기") }
-        }
-        logs.forEach { l -> LogRow(s, l, vm.today) { vm.push(Screen.LogDetail(l.id)) } }
+        NoteSections(vm, s.logs.filter { it.issueId == id && !it.canceled })
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!s.locked(job)) CancelButton(vm, Kind.ISSUE, id, issue.canceled)
         }
@@ -90,20 +86,21 @@ private fun StageEditor(vm: AppViewModel, title: String, saved: String, doneAt: 
     }
 }
 
+/** [fixedJob] 이 있으면 그 Job 의 이슈로 바로 등록하고, 없으면 과제와 Job 을 고른다. */
 @Composable
-fun NewIssueScreen(vm: AppViewModel, init: Screen.NewIssue) {
+fun NewIssueScreen(vm: AppViewModel, fixedJob: Long?) {
     val s = vm.data
-    var projectId by rememberSaveable { mutableStateOf(init.projectId) }
-    var jobId by rememberSaveable { mutableStateOf(init.jobId) }
-    // 목표 화면에서 열었으면 과제를 바꾸기 전까지 그 목표의 Job 만 보여준다.
-    val goal = s.goal(init.goalId)?.takeIf { it.projectId == projectId }
+    var projectId by rememberSaveable { mutableStateOf(s.job(fixedJob)?.projectId) }
+    var jobId by rememberSaveable { mutableStateOf(fixedJob) }
     var problem by rememberSaveable { mutableStateOf("") }
     Page {
-        Picker("과제", s.project(projectId), s.activeProjects, { it.name }, "먼저 과제를 등록하세요") {
-            if (projectId != it.id) { projectId = it.id; jobId = null }
+        if (fixedJob != null) s.job(fixedJob)?.let { Hint(jobPath(s, it)) }
+        else {
+            Picker("과제", s.project(projectId), s.activeProjects, { it.name }, "먼저 과제를 등록하세요") {
+                if (projectId != it.id) { projectId = it.id; jobId = null }
+            }
+            Picker("Job", s.job(jobId), projectId?.let { s.jobsOf(it) }.orEmpty(), { it.what }, if (projectId == null) "과제를 먼저 선택하세요" else "Job을 먼저 등록하세요") { jobId = it.id }
         }
-        goal?.let { Hint("달성목표: ${it.text}") }
-        Picker("Job", s.job(jobId), goal?.let { s.jobsOfGoal(it.id) } ?: projectId?.let { s.jobsOf(it) }.orEmpty(), { it.what }, if (projectId == null) "과제를 먼저 선택하세요" else "Job을 먼저 등록하세요") { jobId = it.id }
         Field("문제점", problem, { problem = it }, lines = 4)
         Hint("문제점은 등록 후 고칠 수 없습니다. 조치와 확인은 언제든지 편집할 수 있습니다.")
         SaveButton("이슈 등록", jobId != null && problem.isNotBlank() && !vm.busy) {

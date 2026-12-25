@@ -43,6 +43,9 @@ data class CloseCheck(val openJobs: Int, val openIssues: Int, val doneJobs: Int,
 
 data class GanttBar(val job: Job, val start: LocalDate, val end: LocalDate, val status: JobStatus, val conflict: Boolean)
 
+/** 흐름도의 관계 편집에서, 먼저 할 Job 을 고른 뒤 다른 Job 을 누르면 일어나는 일. */
+enum class LinkTap { SELF, LINK, UNLINK, BLOCKED }
+
 object Rules {
     /** 기한 초과가 가장 급하므로, 이전 Job 이 남아 있어도 기한이 지났으면 지연으로 본다. */
     fun status(s: Snapshot, job: Job, today: LocalDate): JobStatus = when {
@@ -144,6 +147,13 @@ object Rules {
             if (seen.add(cur)) next[cur]?.let { queue.addAll(it) }
         }
         return false
+    }
+
+    fun linkTap(links: List<JobLink>, pred: Long, other: Long): LinkTap = when {
+        pred == other -> LinkTap.SELF
+        JobLink(pred, other) in links -> LinkTap.UNLINK
+        wouldCycle(links, pred, other) -> LinkTap.BLOCKED
+        else -> LinkTap.LINK
     }
 
     /** 이전 Job 의 기한이 이후 Job 의 기한보다 늦은 경우. 표시만 하고 날짜는 바꾸지 않는다. */

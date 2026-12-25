@@ -77,6 +77,13 @@ class Repo(
         insertGoal(db, projectId, required(text, "달성목표"))
     }
 
+    fun addGoals(projectId: Long, texts: List<String>) = tx { db ->
+        writable(db, projectId)
+        val list = texts.map { it.trim() }.filter { it.isNotEmpty() }
+        if (list.isEmpty()) required("", "달성목표")
+        list.forEach { insertGoal(db, projectId, it) }
+    }
+
     fun deleteProject(id: Long, reason: String) = tx { db ->
         writable(db, id)
         if (!Rules.canDelete(snapshot(), id)) throw RuleException("기록이 있는 과제는 삭제할 수 없습니다. '과제 마치기'를 사용하세요.")
@@ -252,7 +259,7 @@ class Repo(
     // ---------- 로그 ----------
     /** [completeJob] 이면 로그 등록과 Job 완료를 함께 처리한다. Job 완료는 이 경로뿐이다. */
     fun addLog(text: String, date: LocalDate, jobId: Long?, issueId: Long?, completeJob: Boolean, due: LocalDate? = null): Long = tx { db ->
-        val t = required(text, "로그 내용")
+        val t = required(text, "내용")
         checkTarget(db, jobId, issueId)
         if (completeJob && jobId == null) throw RuleException("완료할 Job을 선택하세요.")
         if (completeJob && due != null) throw RuleException("Job을 완료 처리하는 로그에는 기한을 넣을 수 없습니다.")
@@ -284,7 +291,7 @@ class Repo(
     fun changeLogDue(logId: Long, due: LocalDate, reason: String) = tx { db ->
         val entry = writableLog(db, logId)
         if (completesJob(db, logId)) throw RuleException("Job을 완료 처리한 로그에는 기한을 넣을 수 없습니다.")
-        if (entry.done) throw RuleException("완료된 로그의 기한은 바꿀 수 없습니다.")
+        if (entry.done) throw RuleException("완료된 To do의 기한은 바꿀 수 없습니다.")
         val r = if (entry.due == null) reason.trim().ifEmpty { null } else required(reason, "변경 사유")
         if (entry.due == due) throw RuleException("기존 기한과 같습니다.")
         db.set("log", logId, "due_date" to due.toString())
@@ -294,7 +301,7 @@ class Repo(
 
     fun completeLog(logId: Long) = tx { db ->
         val entry = writableLog(db, logId)
-        if (entry.due == null) throw RuleException("기한이 있는 로그만 완료할 수 있습니다.")
+        if (entry.due == null) throw RuleException("기한이 있는 To do만 완료할 수 있습니다.")
         if (entry.done) throw RuleException("이미 완료했습니다.")
         db.set("log", logId, "done_at" to now())
         log(db, Kind.LOG, logId, "완료")
@@ -370,7 +377,8 @@ class Repo(
 
     private fun insertLink(db: SQLiteDatabase, pred: Long, succ: Long) {
         writableJob(db, pred)
-        if (jobProject(db, pred) != jobProject(db, succ)) throw RuleException("같은 과제의 Job끼리만 연결할 수 있습니다.")
+        // 이 규칙 전에 만든 다른 목표와의 관계는 그대로 두고, 새로 만드는 것만 막는다.
+        if (jobGoal(db, pred) != jobGoal(db, succ)) throw RuleException("같은 목표의 Job끼리만 연결할 수 있습니다.")
         val links = db.list("SELECT pred_id,succ_id FROM job_link WHERE removed_at IS NULL") { JobLink(it.getLong(0), it.getLong(1)) }
         if (JobLink(pred, succ) in links) throw RuleException("이미 연결된 관계입니다.")
         if (Rules.wouldCycle(links, pred, succ)) throw RuleException("선후 관계가 서로 맞물려 순환합니다.")
@@ -419,6 +427,9 @@ class Repo(
 
     private fun jobProject(db: SQLiteDatabase, jobId: Long): Long =
         db.long("SELECT project_id FROM job WHERE id=?", jobId) ?: throw RuleException("Job을 선택하세요.")
+
+    private fun jobGoal(db: SQLiteDatabase, jobId: Long): Long =
+        db.long("SELECT goal_id FROM job WHERE id=?", jobId) ?: throw RuleException("Job을 선택하세요.")
 
     private fun jobDone(db: SQLiteDatabase, jobId: Long) = db.long("SELECT completed_at FROM job WHERE id=?", jobId) != null
 

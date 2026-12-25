@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.gwaje.app.AppViewModel
+import com.gwaje.app.Screen
 import com.gwaje.app.data.Repo
 import com.gwaje.app.domain.*
 import java.time.Instant
@@ -256,10 +257,11 @@ fun CancelButton(vm: AppViewModel, kind: Kind, id: Long, canceled: Boolean, note
 
 @Composable
 fun CancelDialog(vm: AppViewModel, kind: Kind, id: Long, canceled: Boolean, note: String = "", allowed: Boolean = true, onDismiss: () -> Unit) {
-    if (canceled) ReasonDialog("이 ${kind.label}의 취소를 되돌릴까요?", "취소 되돌리기", "다시 목록과 계산에 포함됩니다.", true, vm.busy, onDismiss) { r ->
+    val label = vm.data.log(id)?.label?.takeIf { kind == Kind.LOG } ?: kind.label
+    if (canceled) ReasonDialog("이 ${label}의 취소를 되돌릴까요?", "취소 되돌리기", "다시 목록과 계산에 포함됩니다.", true, vm.busy, onDismiss) { r ->
         vm.save<Unit>("취소를 되돌렸습니다.", { onDismiss() }) { it.uncancel(kind, id, r) }
     }
-    else ReasonDialog("이 ${kind.label} 등록을 취소할까요?", "등록 취소", note.ifEmpty { "목록과 계산에서 빠지고 기록은 남습니다. 나중에 되돌릴 수 있습니다." }, true, vm.busy, onDismiss, allowed) { r ->
+    else ReasonDialog("이 $label 등록을 취소할까요?", "등록 취소", note.ifEmpty { "목록과 계산에서 빠지고 기록은 남습니다. 나중에 되돌릴 수 있습니다." }, true, vm.busy, onDismiss, allowed) { r ->
         vm.save<Unit>("등록을 취소했습니다.", { onDismiss() }) { it.cancel(kind, id, r) }
     }
 }
@@ -279,18 +281,18 @@ fun LockHint(s: Snapshot, job: Job, self: Boolean = false) {
     Hint(text)
 }
 
-/** 기한을 바꾸는 창. 기한이 없던 로그에 처음 넣을 때만 사유를 받지 않는다. */
+/** 기한을 바꾸는 창. 로그에 기한을 넣어 To do 로 바꿀 때만 사유를 받지 않는다. */
 @Composable
 fun DueDialog(vm: AppViewModel, current: LocalDate?, onDismiss: () -> Unit, change: (Repo, LocalDate, String) -> Unit) {
     var due by rememberSaveable { mutableStateOf(current ?: vm.today) }
     var reason by rememberSaveable { mutableStateOf("") }
     val first = current == null
-    Confirm(if (first) "기한 넣기" else "기한 변경", if (first) "저장" else "변경", onDismiss,
+    Confirm(if (first) "To do로 바꾸기" else "기한 변경", if (first) "저장" else "변경", onDismiss,
         enabled = (first || reason.isNotBlank()) && due != current && !vm.busy,
-        onConfirm = { vm.save<Unit>(if (first) "기한을 넣었습니다." else "기한을 변경했습니다.", { onDismiss() }) { change(it, due, reason) } },
+        onConfirm = { vm.save<Unit>(if (first) "To do로 바꿨습니다." else "기한을 변경했습니다.", { onDismiss() }) { change(it, due, reason) } },
     ) {
         if (!first) Hint("현재 기한 $current")
-        DateField("새 기한", due) { due = it }
+        DateField(if (first) "언제까지" else "새 기한", due) { due = it }
         if (!first) Field("변경 사유 (필수)", reason, { reason = it }, lines = 2)
     }
 }
@@ -358,12 +360,25 @@ fun LogRow(s: Snapshot, log: LogEntry, today: LocalDate, onClick: () -> Unit) {
             if (log.canceled) CanceledBadge()
             if (!log.linked) Badge("미연결", LocalPalette.current.wait)
             if (s.job(log.jobId)?.completedLogId == log.id) Badge("Job 완료", statusColor(JobStatus.DONE))
-            if (log.due != null && !log.canceled) Badge(if (log.done) "완료" else "할 일", statusColor(if (log.done) JobStatus.DONE else JobStatus.ACTIVE))
+            if (log.due != null && !log.canceled) Badge(if (log.done) "To do 완료" else "To do", statusColor(if (log.done) JobStatus.DONE else JobStatus.ACTIVE))
             Spacer(Modifier.weight(1f))
             if (log.due != null && !log.done && !s.locked(log)) DueText(log.due, today) else Hint(log.due?.let { "~$it" } ?: log.date.toString())
         }
         Text(log.text, style = MaterialTheme.typography.bodyLarge, maxLines = 4, overflow = TextOverflow.Ellipsis)
         linkText(s, log)?.let { Hint(it) }
+    }
+}
+
+/** 등록 화면과 상세 화면 위에 쓰는 위치. */
+fun jobPath(s: Snapshot, job: Job): String = "${s.project(job.projectId)?.name.orEmpty()} > ${s.goal(job.goalId)?.text.orEmpty()} > ${job.what}"
+
+/** Job 이나 이슈에 연결한 것을 To do 와 로그로 나눠 보여준다. To do 는 남은 것부터 기한 순서다. */
+@Composable
+fun NoteSections(vm: AppViewModel, notes: List<LogEntry>) {
+    val (todos, logs) = notes.partition { it.todo }
+    listOf("To do" to todos.sortedWith(compareBy({ it.done }, { it.due })), "로그" to logs).forEach { (name, list) ->
+        SectionTitle("$name ${list.size}")
+        list.forEach { l -> LogRow(vm.data, l, vm.today) { vm.push(Screen.LogDetail(l.id)) } }
     }
 }
 

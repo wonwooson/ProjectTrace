@@ -219,4 +219,17 @@ class RulesTest {
         val bar = Rules.gantt(s, s.jobsOfGoal(1), today).single()
         assertEquals(2L, bar.job.id); assertEquals(today.plusDays(3), bar.start)
     }
+
+    @Test fun tappingInFlowLinksOrUnlinks() {
+        val links = listOf(JobLink(1, 2), JobLink(2, 3))
+        assertEquals(LinkTap.SELF, Rules.linkTap(links, 1, 1))
+        assertEquals(LinkTap.UNLINK, Rules.linkTap(links, 1, 2))
+        assertEquals("건너뛰는 연결은 할 수 있다", LinkTap.LINK, Rules.linkTap(links, 1, 3))
+        assertEquals("거꾸로 이으면 순환이다", LinkTap.BLOCKED, Rules.linkTap(links, 3, 1))
+    }
+
+    @Test fun logWithDueIsTodo() {
+        assertFalse(log(1, null).todo); assertEquals("로그", log(1, null).label)
+        assertTrue(log(1, null).copy(due = today).todo); assertEquals("To do", log(1, null).copy(due = today).label)
+    }
 }
