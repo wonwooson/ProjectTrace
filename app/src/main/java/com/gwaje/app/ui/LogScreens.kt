@@ -133,7 +133,6 @@ fun LogDetailScreen(vm: AppViewModel, id: Long) {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { vm.push(Screen.History(Kind.LOG.name, id)) }) { Text("변경 이력") }
             if (!parentLocked && !completedBy) CancelButton(vm, Kind.LOG, id, log.canceled)
         }
     }

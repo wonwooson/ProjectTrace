@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.gwaje.app.AppViewModel
 import com.gwaje.app.BuildConfig
+import com.gwaje.app.Screen
 import com.gwaje.app.data.RuleException
 import com.gwaje.app.domain.*
 import kotlinx.coroutines.Dispatchers
@@ -25,8 +26,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /** 과제 이력에는 그 과제에 속한 목표·Job·이슈·로그의 이력까지 함께 보여준다. */
-private fun related(s: Snapshot, kind: String, id: Long): (Event) -> Boolean {
-    if (kind != Kind.PROJECT.name) return { it.kind == kind && it.entityId == id }
+private fun related(s: Snapshot, id: Long): (Event) -> Boolean {
     // 취소한 항목의 이력도 보여야 하므로 취소를 거르는 목록을 쓰지 않는다.
     val keys = buildSet {
         add(Kind.PROJECT.name to id)
@@ -39,18 +39,22 @@ private fun related(s: Snapshot, kind: String, id: Long): (Event) -> Boolean {
 }
 
 @Composable
-fun HistoryScreen(vm: AppViewModel, kind: String?, id: Long) {
+fun HistoryScreen(vm: AppViewModel) {
+    var projectId by rememberSaveable { mutableStateOf<Long?>(null) }
     var events by remember { mutableStateOf<List<Event>?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(vm.data) { events = withContext(Dispatchers.IO) { vm.repo.events() } }
-    val scoped = remember(events, vm.data) {
-        events?.let { e -> if (kind == null) e else e.filter(related(vm.data, kind, id)) }
+    val scoped = remember(events, vm.data, projectId) {
+        events?.let { e -> projectId?.let { id -> e.filter(related(vm.data, id)) } ?: e }
     }
     val shown = remember(scoped, query) {
         val q = query.trim()
         scoped?.filter { e -> q.isEmpty() || listOf(e.code, e.action, e.field, e.oldValue, e.newValue, e.reason).any { it?.contains(q, ignoreCase = true) == true } }
     }
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
+        // null 은 전체 이력이다.
+        Picker("과제", vm.data.project(projectId), listOf<Project?>(null) + vm.data.projects.asReversed(), { if (it == null) "전체" else "${it.code} ${it.name}" }, placeholder = "전체") { projectId = it?.id }
+        Spacer(Modifier.height(8.dp))
         Field("번호 또는 내용으로 찾기 (예: J-003)", query, { query = it })
         if (shown?.isEmpty() == true) Hint("해당하는 이력이 없습니다.", Modifier.padding(top = 12.dp))
         LazyColumn(contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -120,9 +124,18 @@ fun BackupScreen(vm: AppViewModel) {
 }
 
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(vm: AppViewModel) {
     val context = LocalContext.current
     Page {
+        SectionTitle("관리")
+        Panel({ vm.push(Screen.ManageProjects) }) {
+            Text("과제 관리", style = MaterialTheme.typography.titleMedium)
+            Hint("과제 마치기와 삭제, 지난 과제 보기와 다시 진행")
+        }
+        Panel({ vm.push(Screen.History) }) {
+            Text("이력 관리", style = MaterialTheme.typography.titleMedium)
+            Hint("전체 또는 과제별 변경 이력과 검색")
+        }
         SectionTitle("알림")
         Text("이슈 경고를 하루 한 번, 오전 9시 무렵에 알립니다. 휴대폰 절전 상태에 따라 늦어질 수 있습니다.")
         OutlinedButton(shape = RoundedCornerShape(8.dp), onClick = {
@@ -139,15 +152,15 @@ fun SettingsScreen() {
 @Composable
 fun HelpScreen() = Page {
     listOf(
-        "시작하기" to "과제를 등록하고 달성목표를 추가한 뒤, 목표마다 Job을 등록합니다. 로그는 과제 없이 바로 쓸 수 있습니다.",
+        "시작하기" to "과제를 등록하고 과제 화면의 '목표 관리'에서 달성목표를 추가한 뒤, 목표마다 Job을 등록합니다. 로그는 과제 없이 바로 쓸 수 있습니다.",
         "고칠 수 있는 것" to "Job 기한(사유 필수), 이슈의 조치와 확인, 로그의 연결 대상, Job의 선후 관계. 나머지는 등록 후 고칠 수 없습니다.",
-        "과제명을 바꾸려면" to "로그가 없으면 과제를 삭제하고, 있으면 과제를 마친 뒤 새로 등록합니다. 기록은 ⋮ 메뉴의 '지난 과제'에서 볼 수 있습니다.",
-        "과제 마치기" to "로그가 있는 과제는 화면 아래에 '과제 마치기'가 나옵니다. 남은 Job과 이슈가 없으면 완료, 있으면 중단으로 기록합니다. '지난 과제'에서 열어 다시 진행할 수 있습니다.",
-        "잘못 등록했을 때" to "Job, 이슈, 로그는 상세 화면 아래의 '등록 취소'를, 달성목표는 과제 화면에서 목표 줄을 누릅니다. 진행률과 경고에서 빠지고 기록은 남으며, 과제 화면의 '취소한 항목'이나 로그 탭의 '취소한 로그'에서 되돌릴 수 있습니다.",
+        "과제명을 바꾸려면" to "로그가 없으면 과제를 삭제하고, 있으면 과제를 마친 뒤 새로 등록합니다. 둘 다 설정의 '과제 관리'에서 하며, 기록도 그곳의 '지난 과제'에서 볼 수 있습니다.",
+        "과제 마치기" to "설정의 '과제 관리'에서 합니다. 완료한 Job이나 로그가 있는 과제에는 '마치기'가, 없는 과제에는 '삭제'가 나옵니다. 남은 Job과 이슈가 없으면 완료, 있으면 중단으로 기록합니다. 마친 과제는 같은 화면의 '지난 과제'에서 다시 진행할 수 있습니다.",
+        "잘못 등록했을 때" to "Job, 이슈, 로그는 상세 화면 아래의 '등록 취소'를, 달성목표는 과제 화면의 '목표 관리'에서 '취소'를 누릅니다. 진행률과 경고에서 빠지고 기록은 남습니다. 목표는 '목표 관리'에서, 나머지는 과제 화면의 '취소한 항목'이나 로그 탭의 '취소한 로그'에서 되돌릴 수 있습니다.",
         "Job 완료" to "Job 화면의 '로그 쓰고 완료'를 누르거나, 로그를 쓸 때 완료 스위치를 켭니다. 잘못 완료했으면 Job 화면 아래의 '완료 되돌리기'를 누르고, 새 로그로 다시 완료합니다.",
-        "순차와 병행" to "Job을 등록할 때 순차는 기준 Job이 끝난 뒤, 병행은 기준 Job과 동시에 진행한다는 뜻입니다. 이전 Job이 끝나지 않아도 완료할 수는 있으며, 이때 확인 창에서 알려줍니다.",
+        "순차와 병행" to "Job을 등록할 때 먼저 끝나야 하는 이전 Job을 모두 고릅니다. 이전 Job이 같은 Job끼리는 동시에 진행할 수 있습니다. 이전 Job이 끝나지 않아도 완료할 수는 있으며, 이때 확인 창에서 알려줍니다.",
         "Job 상태" to "대기는 이전 Job이 남은 상태, 진행은 시작할 수 있는 상태, 지연은 기한이 지난 상태입니다.",
         "현황 네 가지" to "요약은 진행률, 타임라인은 기간과 지연, 흐름도는 순서와 병행, 보드는 상태별 Job을 볼 때 씁니다.",
-        "추적" to "모든 등록과 변경은 지울 수 없는 이력으로 남습니다. ⋮ 메뉴의 '변경 이력'에서 번호로 찾을 수 있습니다.",
+        "추적" to "모든 등록과 변경은 지울 수 없는 이력으로 남습니다. 설정의 '이력 관리'에서 과제나 번호로 찾을 수 있습니다.",
     ).forEach { (t, b) -> SectionTitle(t); Text(b) }
 }

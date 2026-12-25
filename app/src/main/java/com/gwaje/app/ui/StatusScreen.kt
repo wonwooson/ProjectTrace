@@ -198,10 +198,15 @@ fun FlowView(vm: AppViewModel, project: Project) {
     val pos = HashMap<Long, Pair<Int, Int>>()
     layers.forEachIndexed { c, l -> l.forEachIndexed { r, j -> pos[j.id] = c to r } }
     val rows = layers.maxOf { it.size }
+    // 단계를 건너뛰는 선은 중간 카드에 가리지 않게 카드 아래로 돌린다. 선마다 높이를 달리해 겹치지 않게 한다.
+    val detours = Rules.detours(layers, s.links)
+    val lanes = detours.keys.withIndex().associate { it.value to it.index }
+    val laneGap = 8.dp
+    fun laneY(l: JobLink) = head + (cellH + gapY) * detours.getValue(l) + laneGap * lanes.getValue(l)
     val line = MaterialTheme.colorScheme.outline
 
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainer).horizontalScroll(rememberScrollState()).padding(12.dp)) {
-        Box(Modifier.width(cellW * layers.size + gapX * (layers.size - 1)).height(head + cellH * rows + gapY * (rows - 1))) {
+        Box(Modifier.width(cellW * layers.size + gapX * (layers.size - 1)).height(maxOf(head + cellH * rows + gapY * (rows - 1), (detours.keys.maxOfOrNull { laneY(it) } ?: 0.dp) + 2.dp))) {
             Canvas(Modifier.fillMaxSize()) {
                 s.links.forEach { l ->
                     val a = pos[l.pred] ?: return@forEach
@@ -211,7 +216,15 @@ fun FlowView(vm: AppViewModel, project: Project) {
                     val x2 = ((cellW + gapX) * b.first).toPx()
                     val y2 = (head + (cellH + gapY) * b.second + cellH / 2).toPx()
                     val bend = gapX.toPx() / 2
-                    drawPath(Path().apply { moveTo(x1, y1); cubicTo(x1 + bend, y1, x2 - bend, y2, x2, y2) }, line, style = Stroke(1.5.dp.toPx()))
+                    drawPath(Path().apply {
+                        moveTo(x1, y1)
+                        if (l in detours) {
+                            val y = laneY(l).toPx()
+                            cubicTo(x1 + bend, y1, x1 + bend, y, x1 + 2 * bend, y)
+                            lineTo(x2 - 2 * bend, y)
+                            cubicTo(x2 - bend, y, x2 - bend, y2, x2, y2)
+                        } else cubicTo(x1 + bend, y1, x2 - bend, y2, x2, y2)
+                    }, line, style = Stroke(1.5.dp.toPx()))
                     val h = 5.dp.toPx()
                     drawPath(Path().apply { moveTo(x2, y2); lineTo(x2 - h, y2 - h); lineTo(x2 - h, y2 + h); close() }, line)
                 }

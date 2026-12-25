@@ -93,6 +93,32 @@ fun Page(content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
+/** 여러 개를 고르는 목록. 바깥을 누를 때까지 열려 있다. */
+@Composable
+fun <T> MultiPicker(label: String, selected: List<T>, options: List<T>, short: (T) -> String, text: (T) -> String, none: String, onToggle: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(4.dp))
+        Box {
+            OutlinedButton(onClick = { open = true }, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                Text(if (selected.isEmpty()) none else selected.singleOrNull()?.let(text) ?: selected.joinToString { short(it) },
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                options.forEach { o ->
+                    DropdownMenuItem(
+                        text = { Text(text(o), maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        leadingIcon = { Checkbox(checked = o in selected, onCheckedChange = null) },
+                        onClick = { onToggle(o) },
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun <T> Picker(label: String, selected: T?, options: List<T>, text: (T) -> String, empty: String = "선택할 항목이 없습니다", placeholder: String = "선택", onPick: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
@@ -214,7 +240,7 @@ fun LockHint(s: Snapshot, job: Job, self: Boolean = false) {
     val goal = s.goal(job.goalId)
     val text = when {
         project?.deletedAt != null -> "삭제한 과제라 조회만 할 수 있습니다."
-        project?.closedAt != null -> "마친 과제라 조회만 할 수 있습니다. '지난 과제'에서 다시 진행할 수 있습니다."
+        project?.closedAt != null -> "마친 과제라 조회만 할 수 있습니다. 설정의 '과제 관리'에서 다시 진행할 수 있습니다."
         !self && job.canceled -> "취소한 Job에 속해 조회만 할 수 있습니다. 먼저 되돌릴 항목: ${job.code}"
         self && goal?.canceled == true -> "달성목표도 취소되어 있습니다. 먼저 되돌릴 항목: ${goal.code}"
         else -> return

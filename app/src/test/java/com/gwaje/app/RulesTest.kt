@@ -47,6 +47,13 @@ class RulesTest {
         assertFalse(Rules.wouldCycle(links, 1, 3))
     }
 
+    @Test fun longLinksPassBelowMiddleSteps() {
+        // 1 → (2, 3) → 4, 그리고 단계를 건너뛰는 1 → 4
+        val layers = Rules.layers((1L..4L).map { job(it, today) }, listOf(JobLink(1, 2), JobLink(1, 3), JobLink(2, 4), JobLink(3, 4), JobLink(1, 4)))
+        val links = listOf(JobLink(1, 2), JobLink(3, 4), JobLink(1, 4))
+        assertEquals("중간 단계에 카드가 2개이므로 그 아래로", mapOf(JobLink(1, 4) to 2), Rules.detours(layers, links))
+    }
+
     @Test fun layersPutParallelJobsTogether() {
         val jobs = (1L..4L).map { job(it, today) }
         val l = Rules.layers(jobs, listOf(JobLink(1, 2), JobLink(1, 3), JobLink(2, 4), JobLink(3, 4)))

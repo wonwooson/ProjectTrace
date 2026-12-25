@@ -60,7 +60,6 @@ fun IssueDetailScreen(vm: AppViewModel, id: Long) {
         }
         logs.forEach { l -> LogRow(s, l) { vm.push(Screen.LogDetail(l.id)) } }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { vm.push(Screen.History(Kind.ISSUE.name, id)) }) { Text("변경 이력") }
             if (!s.locked(job)) CancelButton(vm, Kind.ISSUE, id, issue.canceled)
         }
     }

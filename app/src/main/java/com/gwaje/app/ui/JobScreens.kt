@@ -59,7 +59,6 @@ fun JobDetailScreen(vm: AppViewModel, id: Long) {
         SectionTitle("로그 ${logs.size}")
         logs.forEach { l -> LogRow(s, l) { vm.push(Screen.LogDetail(l.id)) } }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { vm.push(Screen.History(Kind.JOB.name, id)) }) { Text("변경 이력") }
             // 과제나 달성목표 때문에 잠겼으면 여기서 바꿀 수 있는 것이 없다.
             if (!s.isReadOnly(project.id) && s.goal(job.goalId)?.canceled != true) {
                 if (job.done) TextButton(onClick = { undoing = true }) { Text("완료 되돌리기", color = MaterialTheme.colorScheme.error) }
@@ -103,39 +102,34 @@ fun NewJobScreen(vm: AppViewModel, initialProject: Long?) {
     var goalId by rememberSaveable { mutableStateOf<Long?>(null) }
     var what by rememberSaveable { mutableStateOf("") }
     var due by rememberSaveable { mutableStateOf(vm.today.plusDays(7)) }
-    var mode by rememberSaveable { mutableStateOf(0) }
-    var baseId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // null 이면 아직 고르지 않은 상태로, 가장 최근에 등록한 Job 을 쓴다.
+    var predIds by rememberSaveable { mutableStateOf<List<Long>?>(null) }
 
     val goals = projectId?.let { s.goalsOf(it) }.orEmpty()
     val goal = goals.firstOrNull { it.id == goalId } ?: goals.singleOrNull()
     val jobs = projectId?.let { s.jobsOf(it) }.orEmpty()
-    // 기본은 가장 최근에 등록한 Job 다음 순서.
-    val base = jobs.firstOrNull { it.id == baseId } ?: jobs.lastOrNull()
-    val preds = when {
-        base == null || mode == 2 -> emptyList()
-        mode == 0 -> listOf(base)
-        else -> s.predsOf(base.id)
-    }
+    val preds = predIds?.let { ids -> jobs.filter { it.id in ids } } ?: jobs.takeLast(1)
+    // 이전 Job 이 모두 같으면 같은 때에 시작할 수 있다.
+    val together = jobs.filter { j -> !j.done && s.predsOf(j.id).map { it.id }.toSet() == preds.map { it.id }.toSet() }
 
     Page {
         Picker("과제", s.project(projectId), s.activeProjects, { "${it.code} ${it.name}" }, "먼저 과제를 등록하세요") {
-            if (projectId != it.id) { projectId = it.id; goalId = null; baseId = null }
+            if (projectId != it.id) { projectId = it.id; goalId = null; predIds = null }
         }
         Picker("달성목표", goal, goals, { "${it.code} ${it.text}" }, if (projectId == null) "과제를 먼저 선택하세요" else "과제에 달성목표를 먼저 추가하세요") { goalId = it.id }
         Field("무엇을", what, { what = it }, lines = 2)
         DateField("언제까지", due) { due = it }
-        if (jobs.isNotEmpty() && base != null) {
-            SectionTitle("진행 순서")
-            Choice(listOf("순차", "병행", "독립"), mode) { mode = it }
-            if (mode != 2) Picker("기준 Job", base, jobs, { "${it.code} ${it.what}" }) { baseId = it.id }
+        if (jobs.isNotEmpty()) {
+            MultiPicker("이전 Job (여러 개 선택 가능)", preds, jobs.asReversed(), { it.code }, { "${it.code} ${it.what}" }, "없음") { j ->
+                val now = preds.map { it.id }
+                predIds = if (j.id in now) now - j.id else now + j.id
+            }
             Hint(
-                when (mode) {
-                    0 -> "${base.code} 완료 후 시작합니다."
-                    1 -> "${base.code} Job과 동시에 진행합니다." + if (preds.isEmpty()) "" else " 둘 다 ${preds.joinToString { it.code }} 완료 후 시작합니다."
-                    else -> "다른 Job과 관계없이 진행합니다."
-                } + " 나중에 과제의 일정에서 바꿀 수 있습니다."
+                (if (preds.isEmpty()) "다른 Job을 기다리지 않고 시작합니다." else "${preds.joinToString { it.code }} 완료 후 시작합니다.") +
+                    (if (together.isEmpty()) "" else " ${together.joinToString { it.code }}도 같은 때에 시작할 수 있습니다.") +
+                    " 나중에 과제의 일정에서 바꿀 수 있습니다."
             )
-            preds.filter { it.due.isAfter(due) }.forEach { Text("${it.code}의 기한(${it.due})이 이 Job보다 늦습니다.", color = MaterialTheme.colorScheme.error) }
+            preds.filter { !it.done && it.due.isAfter(due) }.forEach { Text("${it.code}의 기한(${it.due})이 이 Job보다 늦습니다.", color = MaterialTheme.colorScheme.error) }
         }
         Hint("등록 후 내용은 고칠 수 없고, 기한은 사유를 남기고 바꿀 수 있습니다.")
         SaveButton("Job 등록", goal != null && what.isNotBlank() && !vm.busy) {

@@ -101,6 +101,18 @@ object Rules {
     }
 
     /**
+     * 단계를 건너뛰는 연결이 돌아갈 위치. 값은 사이에 있는 단계의 카드 수 중 가장 큰 값이며, 선은 그 줄 아래로 지나간다.
+     * 바로 다음 단계로 가는 연결은 돌아갈 필요가 없어 넣지 않는다.
+     */
+    fun detours(layers: List<List<Job>>, links: List<JobLink>): Map<JobLink, Int> {
+        val step = layers.flatMapIndexed { i, l -> l.map { it.id to i } }.toMap()
+        return links.mapNotNull { l ->
+            val a = step[l.pred]; val b = step[l.succ]
+            if (a == null || b == null || b - a < 2) null else l to layers.subList(a + 1, b).maxOf { it.size }
+        }.toMap()
+    }
+
+    /**
      * Job 에는 시작일 입력이 없으므로 막대의 시작은 계산한 값이다.
      * 이전 Job 이 있으면 그 완료일(미완료면 기한) 다음 날, 없으면 과제 시작일과 등록일 중 늦은 날.
      */

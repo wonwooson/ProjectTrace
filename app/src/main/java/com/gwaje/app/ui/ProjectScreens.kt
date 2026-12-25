@@ -1,6 +1,5 @@
 package com.gwaje.app.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -38,12 +37,7 @@ fun ProjectDetailScreen(vm: AppViewModel, id: Long) {
     val p = s.project(id) ?: return
     val readOnly = p.ended
     var section by rememberSaveable { mutableStateOf(0) }
-    var addingGoal by rememberSaveable { mutableStateOf(false) }
-    var deleting by rememberSaveable { mutableStateOf(false) }
-    var closing by rememberSaveable { mutableStateOf(false) }
-    var reopening by rememberSaveable { mutableStateOf(false) }
     var showCanceled by rememberSaveable { mutableStateOf(false) }
-    var goalDialog by rememberSaveable { mutableStateOf<Long?>(null) }
 
     Page {
         Text(p.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
@@ -58,14 +52,11 @@ fun ProjectDetailScreen(vm: AppViewModel, id: Long) {
         when (section) {
             0 -> {
                 val goals = s.goalsOf(id)
-                SectionTitle("달성목표 ${goals.size}") { if (!readOnly) TextButton(onClick = { addingGoal = true }) { Text("목표 추가") } }
+                SectionTitle("달성목표 ${goals.size}") { TextButton(onClick = { vm.push(Screen.Goals(id)) }) { Text("목표 관리") } }
                 if (goals.isEmpty()) Hint("Job을 등록하려면 달성목표가 먼저 필요합니다.")
                 goals.forEach { goal ->
                     val jobs = s.jobsOf(id).filter { it.goalId == goal.id }
-                    Row(
-                        Modifier.fillMaxWidth().then(if (readOnly) Modifier else Modifier.clickable { goalDialog = goal.id }).padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CodeText(goal.code)
                         Text(goal.text, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     }
@@ -85,78 +76,142 @@ fun ProjectDetailScreen(vm: AppViewModel, id: Long) {
                 logs.forEach { l -> LogRow(s, l) { vm.push(Screen.LogDetail(l.id)) } }
             }
         }
-        val goals = s.canceledGoalsOf(id); val jobs = s.canceledJobsOf(id); val issues = s.canceledIssuesOf(id); val logs = s.canceledLogsOf(id)
-        val canceled = goals.size + jobs.size + issues.size + logs.size
+        val jobs = s.canceledJobsOf(id); val issues = s.canceledIssuesOf(id); val logs = s.canceledLogsOf(id)
+        val canceled = jobs.size + issues.size + logs.size
         if (canceled > 0) {
             TextButton(onClick = { showCanceled = !showCanceled }) { Text("취소한 항목 $canceled") }
             if (showCanceled) {
-                goals.forEach { goal ->
-                    Panel(if (readOnly) null else ({ goalDialog = goal.id })) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { CodeText(goal.code); CanceledBadge() }
-                        Text(goal.text)
-                    }
-                }
                 jobs.forEach { j -> JobRow(s, j, vm.today) { vm.push(Screen.JobDetail(j.id)) } }
                 issues.forEach { i -> IssueRow(s, i, vm.today) { vm.push(Screen.IssueDetail(i.id)) } }
                 logs.forEach { l -> LogRow(s, l) { vm.push(Screen.LogDetail(l.id)) } }
             }
         }
-        Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { vm.push(Screen.History(Kind.PROJECT.name, id)) }) { Text("변경 이력") }
-            // 상태를 바꾸는 버튼은 지금 할 수 있는 것 하나만 보여준다.
-            when {
-                p.deletedAt != null -> {}
-                p.closedAt != null -> TextButton(onClick = { reopening = true }) { Text("다시 진행") }
-                Rules.canDelete(s, id) -> TextButton(onClick = { deleting = true }) { Text("과제 삭제", color = MaterialTheme.colorScheme.error) }
-                else -> TextButton(onClick = { closing = true }) { Text("과제 마치기") }
+    }
+}
+
+/** 과제의 상태를 바꾸는 버튼. 지금 할 수 있는 것 하나만 보여준다. */
+@Composable
+private fun ProjectStateButton(vm: AppViewModel, p: Project) {
+    val s = vm.data
+    var asking by rememberSaveable { mutableStateOf(false) }
+    val close = { asking = false }
+    when {
+        p.deletedAt != null -> {}
+        p.closedAt != null -> {
+            TextButton(onClick = { asking = true }) { Text("다시 진행") }
+            if (asking) ReasonDialog("${p.code} 과제를 다시 진행할까요?", "다시 진행", p.name, true, vm.busy, close) { r ->
+                vm.save<Unit>("과제를 다시 진행합니다.", { close() }) { it.reopenProject(p.id, r) }
             }
         }
-    }
-
-    if (closing) {
-        val check = Rules.closeCheck(s, id)
-        val stopped = check.kind == CloseKind.STOPPED
-        val left = listOfNotNull("Job ${check.openJobs}개".takeIf { check.openJobs > 0 }, "이슈 ${check.openIssues}개".takeIf { check.openIssues > 0 })
-        ReasonDialog(
-            "${p.code} 과제를 마칠까요?", "마치기",
-            when {
-                !stopped -> "완료로 기록합니다."
-                left.isEmpty() -> "완료한 Job이 없어 중단으로 기록합니다."
-                else -> "${left.joinToString()}가 남아 중단으로 기록합니다."
-            } + "\n'지난 과제'로 옮기며, 나중에 다시 진행할 수 있습니다.",
-            stopped, vm.busy, { closing = false },
-        ) { r -> vm.save<CloseKind>("과제를 마쳤습니다.", { closing = false; vm.pop() }) { it.closeProject(id, r) } }
-    }
-    if (reopening) ReasonDialog("${p.code} 과제를 다시 진행할까요?", "다시 진행", "", true, vm.busy, { reopening = false }) { r ->
-        vm.save<Unit>("과제를 다시 진행합니다.", { reopening = false }) { it.reopenProject(id, r) }
-    }
-    s.goal(goalDialog)?.let { goal ->
-        val blocked = !goal.canceled && s.jobsOf(id).any { it.goalId == goal.id }
-        CancelDialog(vm, Kind.GOAL, goal.id, goal.canceled,
-            goal.text + if (blocked) "\n이 목표의 Job을 먼저 취소해야 합니다." else "\n목록에서 빠지고 기록은 남습니다.", !blocked) { goalDialog = null }
-    }
-
-    if (addingGoal) {
-        var text by rememberSaveable { mutableStateOf("") }
-        Confirm("달성목표 추가", "저장", { addingGoal = false }, enabled = text.isNotBlank() && !vm.busy, onConfirm = {
-            vm.save<Long>("달성목표를 추가했습니다.", { addingGoal = false }) { it.addGoal(id, text) }
-        }) {
-            Field("달성목표", text, { text = it }, lines = 2)
-            Hint("저장한 뒤에는 고칠 수 없습니다. 잘못 추가했으면 목표를 눌러 취소하세요.")
+        Rules.canDelete(s, p.id) -> {
+            TextButton(onClick = { asking = true }) { Text("삭제", color = MaterialTheme.colorScheme.error) }
+            if (asking) {
+                var reason by rememberSaveable { mutableStateOf("") }
+                Confirm("${p.code} 과제를 삭제할까요?", "삭제", close, enabled = !vm.busy, onConfirm = {
+                    vm.save<Unit>("과제를 삭제했습니다.", { close() }) { it.deleteProject(p.id, reason) }
+                }) {
+                    Text(p.name)
+                    Text("Job, 이슈, 로그와 함께 목록에서 사라집니다. 기록은 '지난 과제'에서 계속 볼 수 있지만 되살리거나 편집할 수 없습니다.")
+                    Field("삭제 사유 (선택)", reason, { reason = it })
+                }
+            }
         }
-    }
-    if (deleting) {
-        var reason by rememberSaveable { mutableStateOf("") }
-        Confirm("${p.code} 과제를 삭제할까요?", "삭제", { deleting = false }, enabled = !vm.busy, onConfirm = {
-            vm.save<Unit>("과제를 삭제했습니다.", { deleting = false; vm.pop() }) { it.deleteProject(id, reason) }
-        }) {
-            Text("Job, 이슈, 로그와 함께 목록에서 사라집니다. 기록은 '지난 과제'에서 계속 볼 수 있지만 되살리거나 편집할 수 없습니다.")
-            Field("삭제 사유 (선택)", reason, { reason = it })
+        else -> {
+            TextButton(onClick = { asking = true }) { Text("마치기") }
+            if (asking) {
+                val check = Rules.closeCheck(s, p.id)
+                val stopped = check.kind == CloseKind.STOPPED
+                val left = listOfNotNull("Job ${check.openJobs}개".takeIf { check.openJobs > 0 }, "이슈 ${check.openIssues}개".takeIf { check.openIssues > 0 })
+                ReasonDialog(
+                    "${p.code} 과제를 마칠까요?", "마치기",
+                    p.name + "\n" + when {
+                        !stopped -> "완료로 기록합니다."
+                        left.isEmpty() -> "완료한 Job이 없어 중단으로 기록합니다."
+                        else -> "${left.joinToString()}가 남아 중단으로 기록합니다."
+                    } + "\n'지난 과제'로 옮기며, 나중에 다시 진행할 수 있습니다.",
+                    stopped, vm.busy, close,
+                ) { r -> vm.save<CloseKind>("과제를 마쳤습니다.", { close() }) { it.closeProject(p.id, r) } }
+            }
         }
     }
 }
 
-/** 이전/이후 관계를 설정한다. 관계가 없는 Job 끼리는 병행이다. */
+/** 설정의 과제 관리. */
+@Composable
+fun ManageProjectsScreen(vm: AppViewModel) = Page {
+    val s = vm.data
+    SectionTitle("진행 중 ${s.activeProjects.size}")
+    if (s.activeProjects.isEmpty()) Hint("진행 중인 과제가 없습니다.")
+    s.activeProjects.asReversed().forEach { p -> key(p.id) { ManageRow(vm, p) } }
+    SectionTitle("지난 과제 ${s.pastProjects.size}")
+    if (s.pastProjects.isEmpty()) Hint("마쳤거나 삭제한 과제가 없습니다.")
+    s.pastProjects.forEach { p -> key(p.id) { ManageRow(vm, p) } }
+}
+
+@Composable
+private fun ManageRow(vm: AppViewModel, p: Project) = Panel({ vm.push(Screen.ProjectDetail(p.id)) }) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            CodeText(p.code)
+            Text(p.name, style = MaterialTheme.typography.titleMedium)
+            if (p.ended) EndBadge(p)
+        }
+        ProjectStateButton(vm, p)
+    }
+}
+
+/** 달성목표의 추가, 취소, 되돌리기를 모은 화면. */
+@Composable
+fun GoalsScreen(vm: AppViewModel, projectId: Long) {
+    val s = vm.data
+    val p = s.project(projectId) ?: return
+    val goals = s.goalsOf(projectId)
+    val canceled = s.canceledGoalsOf(projectId)
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var target by rememberSaveable { mutableStateOf<Long?>(null) }
+    Page {
+        Hint("${p.code} ${p.name}")
+        if (p.ended) EndBadge(p, ", 조회만 가능")
+        SectionTitle("달성목표 ${goals.size}") { if (!p.ended) TextButton(onClick = { adding = true }) { Text("목표 추가") } }
+        if (goals.isEmpty()) Hint("Job을 등록하려면 달성목표가 먼저 필요합니다.")
+        goals.forEach { g ->
+            val jobs = s.jobsOf(projectId).count { it.goalId == g.id }
+            GoalRow(g, if (jobs == 0) "Job 없음" else "Job $jobs" + if (p.ended) "" else ", 취소하려면 Job을 먼저 취소하세요") {
+                if (!p.ended && jobs == 0) TextButton(onClick = { target = g.id }) { Text("취소", color = MaterialTheme.colorScheme.error) }
+            }
+        }
+        if (canceled.isNotEmpty()) {
+            SectionTitle("취소한 목표 ${canceled.size}")
+            canceled.forEach { g -> GoalRow(g, null) { if (!p.ended) TextButton(onClick = { target = g.id }) { Text("되돌리기") } } }
+        }
+    }
+    s.goal(target)?.let { g ->
+        CancelDialog(vm, Kind.GOAL, g.id, g.canceled, if (g.canceled) "" else "${g.text}\n목록에서 빠지고 기록은 남습니다. 나중에 되돌릴 수 있습니다.") { target = null }
+    }
+    if (adding) {
+        var text by rememberSaveable { mutableStateOf("") }
+        Confirm("달성목표 추가", "저장", { adding = false }, enabled = text.isNotBlank() && !vm.busy, onConfirm = {
+            vm.save<Long>("달성목표를 추가했습니다.", { adding = false }) { it.addGoal(projectId, text) }
+        }) {
+            Field("달성목표", text, { text = it }, lines = 2)
+            Hint("저장한 뒤에는 고칠 수 없습니다. 잘못 추가했으면 취소하고 다시 추가하세요.")
+        }
+    }
+}
+
+@Composable
+private fun GoalRow(g: Goal, note: String?, action: @Composable () -> Unit) = Panel {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            CodeText(g.code)
+            Text(g.text)
+            note?.let { Hint(it) }
+        }
+        action()
+    }
+}
+
+// ---------- 일정 ----------
 @Composable
 private fun ScheduleSection(vm: AppViewModel, project: Project, readOnly: Boolean) {
     val s = vm.data
@@ -232,17 +287,4 @@ private fun EndBadge(p: Project, suffix: String = "") {
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Badge("$label ${(p.deletedAt ?: p.closedAt)?.formatTime().orEmpty()}$suffix", color)
-}
-
-@Composable
-fun DeletedScreen(vm: AppViewModel) = Page {
-    val list = vm.data.pastProjects
-    if (list.isEmpty()) Hint("마쳤거나 삭제한 과제가 없습니다.")
-    list.forEach { p ->
-        Panel({ vm.push(Screen.ProjectDetail(p.id)) }) {
-            CodeText(p.code)
-            Text(p.name, style = MaterialTheme.typography.titleMedium)
-            EndBadge(p)
-        }
-    }
 }

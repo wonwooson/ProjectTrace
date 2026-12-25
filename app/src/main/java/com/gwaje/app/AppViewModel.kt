@@ -27,9 +27,9 @@ sealed interface Screen {
     data class NewJob(val projectId: Long?) : Screen
     data class NewIssue(val projectId: Long?, val jobId: Long?) : Screen
     data class NewLog(val projectId: Long?, val jobId: Long?, val issueId: Long?, val complete: Boolean) : Screen
-    /** kind 가 null 이면 전체 이력. */
-    data class History(val kind: String?, val id: Long) : Screen
-    data object Deleted : Screen
+    data class Goals(val projectId: Long) : Screen
+    data object ManageProjects : Screen
+    data object History : Screen
     data object BackupRestore : Screen
     data object Settings : Screen
     data object Help : Screen

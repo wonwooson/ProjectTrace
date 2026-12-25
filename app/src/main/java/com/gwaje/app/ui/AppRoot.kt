@@ -108,10 +108,11 @@ fun AppRoot(vm: AppViewModel) {
                     is Screen.NewJob -> NewJobScreen(vm, screen.projectId)
                     is Screen.NewIssue -> NewIssueScreen(vm, screen.projectId, screen.jobId)
                     is Screen.NewLog -> NewLogScreen(vm, screen)
-                    is Screen.History -> HistoryScreen(vm, screen.kind, screen.id)
-                    is Screen.Deleted -> DeletedScreen(vm)
+                    is Screen.Goals -> GoalsScreen(vm, screen.projectId)
+                    is Screen.ManageProjects -> ManageProjectsScreen(vm)
+                    is Screen.History -> HistoryScreen(vm)
                     is Screen.BackupRestore -> BackupScreen(vm)
-                    is Screen.Settings -> SettingsScreen()
+                    is Screen.Settings -> SettingsScreen(vm)
                     is Screen.Help -> HelpScreen()
                 }
             }
@@ -151,8 +152,9 @@ private fun title(screen: Screen?, tab: Tab): String = when (screen) {
     is Screen.NewJob -> "Job 등록"
     is Screen.NewIssue -> "이슈 등록"
     is Screen.NewLog -> "로그 등록"
-    is Screen.History -> "변경 이력"
-    is Screen.Deleted -> "지난 과제"
+    is Screen.Goals -> "목표 관리"
+    is Screen.ManageProjects -> "과제 관리"
+    is Screen.History -> "이력 관리"
     is Screen.BackupRestore -> "백업과 복원"
     is Screen.Settings -> "설정"
     is Screen.Help -> "도움말"
@@ -165,8 +167,7 @@ private fun MoreMenu(vm: AppViewModel) {
         IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "더보기") }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             listOf(
-                "변경 이력" to Screen.History(null, 0), "백업과 복원" to Screen.BackupRestore,
-                "지난 과제" to Screen.Deleted, "설정" to Screen.Settings, "도움말" to Screen.Help,
+                "백업과 복원" to Screen.BackupRestore, "설정" to Screen.Settings, "도움말" to Screen.Help,
             ).forEach { (label, target) ->
                 DropdownMenuItem(text = { Text(label) }, onClick = { open = false; vm.push(target) })
             }
