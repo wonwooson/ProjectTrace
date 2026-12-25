@@ -8,15 +8,16 @@ const val CHECK_LIMIT_DAYS = 5L
 
 enum class JobStatus(val label: String) { WAITING("대기"), ACTIVE("진행"), LATE("지연"), DONE("완료") }
 
-data class Progress(val total: Int, val done: Int, val late: Int, val active: Int, val waiting: Int, val planned: Int) {
+data class Progress(val total: Int, val done: Int, val late: Int, val active: Int, val waiting: Int) {
     val percent get() = if (total == 0) 0 else done * 100 / total
-    /** 오늘까지가 기한인 Job 의 비율. 실제 진행률과 비교하는 기준선. */
-    val plannedPercent get() = if (total == 0) 0 else planned * 100 / total
     val fraction get() = if (total == 0) 0f else done.toFloat() / total
 }
 
 enum class WarningType(val label: String) { ACTION("조치 미완료"), CHECK("확인 미완료") }
 data class IssueWarning(val issue: Issue, val type: WarningType, val days: Long)
+
+/** 현황 요약의 한 줄. [weekDue] 는 오늘부터 7일째까지가 기한인 남은 Job 의 수. */
+data class ProjectBrief(val progress: Progress, val weekDue: Int, val openIssues: Int, val lateIssues: Int)
 
 /** 홈에서 업무를 나누는 기준. 한 업무는 한 곳에만 센다. */
 enum class Bucket(val label: String) { TODAY("오늘의 할 일"), LATE("지연"), WEEK("1주 이내"), MONTH("1달 이내") }
@@ -58,7 +59,6 @@ object Rules {
             late = by[JobStatus.LATE] ?: 0,
             active = by[JobStatus.ACTIVE] ?: 0,
             waiting = by[JobStatus.WAITING] ?: 0,
-            planned = jobs.count { !it.due.isAfter(today) },
         )
     }
 
@@ -148,6 +148,33 @@ object Rules {
     /** 이전 Job 의 기한이 이후 Job 의 기한보다 늦은 경우. 표시만 하고 날짜는 바꾸지 않는다. */
     fun dueConflict(s: Snapshot, job: Job): Boolean =
         !job.done && s.predsOf(job.id).any { !it.done && it.due.isAfter(job.due) }
+
+    fun brief(s: Snapshot, projectId: Long, today: LocalDate): ProjectBrief {
+        val jobs = s.jobsOf(projectId)
+        val issues = s.issuesOf(projectId).filter { it.stage != IssueStage.CLOSED }
+        return ProjectBrief(
+            progress(s, jobs, today),
+            weekDue = jobs.count { !it.done && it.due in today..today.plusDays(7) },
+            openIssues = issues.size,
+            lateIssues = issues.count { warning(it, today) != null },
+        )
+    }
+
+    /** 지연된 Job 이나 이슈가 있는 과제부터, 그다음은 남은 Job 의 기한이 가까운 순서. */
+    fun byUrgency(s: Snapshot, projects: List<Project>, today: LocalDate): List<Project> = projects.sortedWith(
+        compareBy(
+            { p -> brief(s, p.id, today).let { it.progress.late == 0 && it.lateIssues == 0 } },
+            { p -> s.jobsOf(p.id).filter { !it.done }.minOfOrNull { it.due } ?: LocalDate.MAX },
+            { it.id },
+        )
+    )
+
+    /** 흐름도에 그릴 Job 과, 이 목록 안에 선후 관계가 없는 Job. */
+    fun splitLinked(jobs: List<Job>, links: List<JobLink>): Pair<List<Job>, List<Job>> {
+        val ids = jobs.map { it.id }.toSet()
+        val linked = links.filter { it.pred in ids && it.succ in ids }.flatMap { listOf(it.pred, it.succ) }.toSet()
+        return jobs.partition { it.id in linked }
+    }
 
     /** 흐름도의 단계. 같은 단계의 Job 은 병행할 수 있다. */
     fun layers(jobs: List<Job>, links: List<JobLink>): List<List<Job>> {

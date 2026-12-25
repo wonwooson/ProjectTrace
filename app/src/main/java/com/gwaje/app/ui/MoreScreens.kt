@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.gwaje.app.AppViewModel
 import com.gwaje.app.BuildConfig
@@ -38,6 +39,16 @@ private fun related(s: Snapshot, id: Long): (Event) -> Boolean {
     return { (it.kind to it.entityId) in keys }
 }
 
+/** 이력에는 번호만 저장되므로 화면에서 이름을 찾아 붙인다. */
+private fun nameOf(s: Snapshot, e: Event): String? = when (e.kind) {
+    Kind.PROJECT.name -> s.project(e.entityId)?.name
+    Kind.GOAL.name -> s.goal(e.entityId)?.text
+    Kind.JOB.name -> s.job(e.entityId)?.what
+    Kind.ISSUE.name -> s.issue(e.entityId)?.problem
+    Kind.LOG.name -> s.log(e.entityId)?.text
+    else -> null
+}
+
 @Composable
 fun HistoryScreen(vm: AppViewModel) {
     var projectId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -49,13 +60,13 @@ fun HistoryScreen(vm: AppViewModel) {
     }
     val shown = remember(scoped, query) {
         val q = query.trim()
-        scoped?.filter { e -> q.isEmpty() || listOf(e.code, e.action, e.field, e.oldValue, e.newValue, e.reason).any { it?.contains(q, ignoreCase = true) == true } }
+        scoped?.filter { e -> q.isEmpty() || listOf(e.code, nameOf(vm.data, e), e.action, e.field, e.oldValue, e.newValue, e.reason).any { it?.contains(q, ignoreCase = true) == true } }
     }
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
         // null 은 전체 이력이다.
-        Picker("과제", vm.data.project(projectId), listOf<Project?>(null) + vm.data.projects.asReversed(), { if (it == null) "전체" else "${it.code} ${it.name}" }, placeholder = "전체") { projectId = it?.id }
+        Picker("과제", vm.data.project(projectId), listOf<Project?>(null) + vm.data.projects.asReversed(), { if (it == null) "전체" else it.name }, placeholder = "전체") { projectId = it?.id }
         Spacer(Modifier.height(8.dp))
-        Field("번호 또는 내용으로 찾기 (예: J-003)", query, { query = it })
+        Field("내용으로 찾기", query, { query = it })
         if (shown?.isEmpty() == true) Hint("해당하는 이력이 없습니다.", Modifier.padding(top = 12.dp))
         LazyColumn(contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(shown.orEmpty(), key = { it.id }) { e ->
@@ -65,6 +76,8 @@ fun HistoryScreen(vm: AppViewModel) {
                         Text(e.action, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         Hint(e.at.formatTime())
                     }
+                    // 등록 이력의 내용에는 이름이 이미 들어 있다.
+                    if (e.action != "등록") nameOf(vm.data, e)?.let { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                     if (e.field != null) Text("${e.field}: ${e.oldValue ?: "없음"} → ${e.newValue ?: "없음"}")
                     else e.newValue?.let { Text(it) }
                     e.reason?.let { Text("사유: $it") }
@@ -164,6 +177,6 @@ fun HelpScreen() = Page {
         "순차와 병행" to "Job을 등록할 때 먼저 끝나야 하는 이전 Job을 모두 고릅니다. 이전 Job이 같은 Job끼리는 동시에 진행할 수 있습니다. 이전 Job이 끝나지 않아도 완료할 수는 있으며, 이때 확인 창에서 알려줍니다.",
         "Job 상태" to "대기는 이전 Job이 남은 상태, 진행은 시작할 수 있는 상태, 지연은 기한이 지난 상태입니다.",
         "현황 네 가지" to "요약은 진행률, 타임라인은 기간과 지연, 흐름도는 순서와 병행, 보드는 상태별 Job을 볼 때 씁니다.",
-        "추적" to "모든 등록과 변경은 지울 수 없는 이력으로 남습니다. 설정의 '이력 관리'에서 과제나 번호로 찾을 수 있습니다.",
+        "추적" to "모든 등록과 변경은 지울 수 없는 이력으로 남습니다. 설정의 '이력 관리'에서 과제나 내용으로 찾을 수 있습니다. 이력에는 항목을 정확히 가리키도록 J-003 같은 번호를 함께 보여줍니다.",
     ).forEach { (t, b) -> SectionTitle(t); Text(b) }
 }

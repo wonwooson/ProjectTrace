@@ -45,6 +45,9 @@ fun AppTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, content = content)
 }
 
+/** 흰 글자를 얹는 경고 뱃지. 어두운 화면에서도 빨간색으로 보이게 고정한다. */
+val AlertRed = Color(0xFFC62828)
+
 /** 상태색. 색만으로 구분하지 않도록 항상 글자와 함께 쓴다. */
 @Composable
 fun statusColor(status: JobStatus): Color {

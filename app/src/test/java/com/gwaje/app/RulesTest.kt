@@ -40,6 +40,29 @@ class RulesTest {
         assertEquals(JobStatus.LATE, Rules.status(s, d, today))
     }
 
+    @Test fun briefCountsJobsAndIssues() {
+        val base = snap(listOf(job(1, today.minusDays(1)), job(2, today), job(3, today.plusDays(7)), job(4, today.plusDays(8)), job(5, today.minusDays(3), today)))
+        val b = Rules.brief(base.copy(issues = listOf(issue(3), issue(8).copy(id = 2), issue(30, 20, 1).copy(id = 3))), 1, today)
+        assertEquals("끝낸 Job 은 지연이 아니다", 1, b.progress.late)
+        assertEquals("오늘부터 7일째까지", 2, b.weekDue)
+        assertEquals("닫힌 이슈는 뺀다", 2, b.openIssues)
+        assertEquals(1, b.lateIssues)
+    }
+
+    @Test fun urgentProjectsComeFirst() {
+        fun p(id: Long) = Project(id, "p$id", "", today, 0, null)
+        fun j(id: Long, project: Long, days: Long, done: Boolean = false) = job(id, today.plusDays(days), if (done) today else null).copy(projectId = project)
+        val s = Snapshot(projects = (1L..5L).map { p(it) }, jobs = listOf(j(1, 2, 20), j(2, 3, 5), j(3, 4, -1), j(4, 5, 1, done = true)))
+        assertEquals("지연, 가까운 기한, 남은 Job 없음 순서", listOf(4L, 3L, 2L, 1L, 5L), Rules.byUrgency(s, s.projects, today).map { it.id })
+    }
+
+    @Test fun flowSeparatesUnlinkedJobs() {
+        val jobs = listOf(job(1, today), job(2, today), job(3, today))
+        val (linked, free) = Rules.splitLinked(jobs, listOf(JobLink(1, 3), JobLink(2, 99)))
+        assertEquals(listOf(1L, 3L), linked.map { it.id })
+        assertEquals("다른 과제나 취소한 Job 과의 연결은 세지 않는다", listOf(2L), free.map { it.id })
+    }
+
     @Test fun cycleIsDetected() {
         val links = listOf(JobLink(1, 2), JobLink(2, 3))
         assertTrue(Rules.wouldCycle(links, 3, 1))
@@ -62,7 +85,7 @@ class RulesTest {
 
     @Test fun progressComparesPlanAndActual() {
         val p = Rules.progress(snap(emptyList()), listOf(job(1, today.minusDays(5), today.minusDays(5)), job(2, today.minusDays(1)), job(3, today.plusDays(9)), job(4, today.plusDays(9))), today)
-        assertEquals(25, p.percent); assertEquals(50, p.plannedPercent); assertEquals(1, p.late)
+        assertEquals(25, p.percent); assertEquals(1, p.late)
         assertEquals(0, Rules.progress(snap(emptyList()), emptyList(), today).percent)
     }
 

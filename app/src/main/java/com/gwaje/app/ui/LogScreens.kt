@@ -42,11 +42,11 @@ fun LogListScreen(vm: AppViewModel) {
 @Composable
 private fun TargetPicker(s: Snapshot, projectId: Long?, jobId: Long?, issueId: Long?, onChange: (Long?, Long?, Long?) -> Unit) {
     var byIssue by rememberSaveable { mutableStateOf(issueId != null) }
-    Picker("과제", s.project(projectId), s.activeProjects, { "${it.code} ${it.name}" }, "등록된 과제가 없습니다") { if (it.id != projectId) onChange(it.id, null, null) }
+    Picker("과제", s.project(projectId), s.activeProjects, { it.name }, "등록된 과제가 없습니다") { if (it.id != projectId) onChange(it.id, null, null) }
     if (projectId == null) return
     Choice(listOf("Job", "이슈"), if (byIssue) 1 else 0) { byIssue = it == 1; onChange(projectId, null, null) }
-    if (byIssue) Picker("이슈", s.issue(issueId), s.issuesOf(projectId), { "${it.code} ${it.problem}" }, "이 과제에 이슈가 없습니다") { onChange(projectId, null, it.id) }
-    else Picker("Job", s.job(jobId), s.jobsOf(projectId), { "${it.code} ${it.what}" }, "이 과제에 Job이 없습니다") { onChange(projectId, it.id, null) }
+    if (byIssue) Picker("이슈", s.issue(issueId), s.issuesOf(projectId), { it.problem }, "이 과제에 이슈가 없습니다") { onChange(projectId, null, it.id) }
+    else Picker("Job", s.job(jobId), s.jobsOf(projectId), { it.what }, "이 과제에 Job이 없습니다") { onChange(projectId, it.id, null) }
 }
 
 @Composable
@@ -89,20 +89,20 @@ fun NewLogScreen(vm: AppViewModel, init: Screen.NewLog) {
         }
         if (projectId != null && jobId == null && issueId == null) Hint("Job이나 이슈를 고르지 않으면 미연결 로그로 저장됩니다.")
         if (job != null && !job.done) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("이 로그로 ${job.code} 완료", modifier = Modifier.weight(1f))
+            Text("이 로그로 Job 완료", modifier = Modifier.weight(1f))
             Switch(checked = complete, onCheckedChange = { complete = it })
         }
         Hint("로그 내용은 등록 후 고칠 수 없습니다. 바로잡을 내용은 새 로그로 남기세요.")
         SaveButton(if (completing) "저장하고 Job 완료" else "로그 등록", text.isNotBlank() && !vm.busy) { if (completing) confirming = true else save() }
     }
     if (confirming && job != null) {
-        Confirm("${job.code} Job을 완료할까요?", "완료", { confirming = false }, enabled = !vm.busy, onConfirm = { save() }) {
+        Confirm("Job을 완료할까요?", "완료", { confirming = false }, enabled = !vm.busy, onConfirm = { save() }) {
             Text(job.what)
             Text("되돌리려면 사유가 필요합니다.")
             val pending = s.predsOf(job.id).filter { !it.done }
-            if (pending.isNotEmpty()) Text("아직 끝나지 않은 이전 Job: ${pending.joinToString { it.code }}")
+            if (pending.isNotEmpty()) Text("아직 끝나지 않은 이전 Job: ${jobNames(pending)}")
             val open = s.issuesOfJob(job.id).filter { it.stage != IssueStage.CLOSED }
-            if (open.isNotEmpty()) Text("아직 닫히지 않은 이슈: ${open.joinToString { it.code }}")
+            if (open.isNotEmpty()) Text("아직 닫히지 않은 이슈: ${open.joinToString { "'${it.problem.brief()}'" }}")
         }
     }
 }
@@ -121,7 +121,7 @@ fun LogDetailScreen(vm: AppViewModel, id: Long) {
         Hint("${log.date}, 등록 ${log.createdAt.formatTime()}")
         if (log.canceled) CanceledBadge()
         val logIssue = s.issue(log.issueId)
-        if (logIssue?.canceled == true) Hint("취소한 이슈에 속해 조회만 할 수 있습니다. 먼저 되돌릴 항목: ${logIssue.code}")
+        if (logIssue?.canceled == true) Hint("취소한 이슈에 속해 조회만 할 수 있습니다. 먼저 되돌릴 항목: ${logIssue.problem}")
         (s.job(log.jobId) ?: s.job(logIssue?.jobId))?.let { LockHint(s, it) }
         Text(log.text, style = MaterialTheme.typography.bodyLarge)
         if (log.due != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -162,7 +162,7 @@ fun LogDetailScreen(vm: AppViewModel, id: Long) {
         }
     }
     if (changing) DueDialog(vm, log.due, { changing = false }) { r, d, reason -> r.changeLogDue(id, d, reason) }
-    if (undoing) ReasonDialog("${log.code} 완료를 되돌릴까요?", "완료 되돌리기", "다시 할 일로 표시됩니다.", true, vm.busy, { undoing = false }) { r ->
+    if (undoing) ReasonDialog("로그 완료를 되돌릴까요?", "완료 되돌리기", "다시 할 일로 표시됩니다.", true, vm.busy, { undoing = false }) { r ->
         vm.save<Unit>("완료를 되돌렸습니다.", { undoing = false }) { it.undoLog(id, r) }
     }
 }

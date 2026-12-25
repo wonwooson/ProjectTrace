@@ -20,10 +20,10 @@ fun ProjectListScreen(vm: AppViewModel) {
         s.activeProjects.asReversed().forEach { p ->
             val g = Rules.progress(s, s.jobsOf(p.id), vm.today)
             Panel({ vm.push(Screen.ProjectDetail(p.id)) }) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CodeText(p.code); Spacer(Modifier.weight(1f)); Hint("시작 ${p.startDate}")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(p.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Hint("시작 ${p.startDate}")
                 }
-                Text(p.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 ProgressBar(g, 8)
                 Hint(if (g.total == 0) "Job 없음" else "${g.percent}% (${g.done}/${g.total})" + if (g.late > 0) ", 지연 ${g.late}" else "")
             }
@@ -46,7 +46,7 @@ fun ProjectDetailScreen(vm: AppViewModel, id: Long) {
         if (readOnly) EndBadge(p, ", 조회만 가능")
         val g = Rules.progress(s, s.jobsOf(id), vm.today)
         ProgressBar(g, 12)
-        Hint(if (g.total == 0) "등록된 Job이 없습니다." else "${g.percent}% 완료, 계획 ${g.plannedPercent}% (${g.done}/${g.total})")
+        Hint(if (g.total == 0) "등록된 Job이 없습니다." else "${g.percent}% 완료 (${g.done}/${g.total})" + if (g.late > 0) ", 지연 ${g.late}" else "")
         Choice(listOf("Job", "이슈", "일정", "로그"), section) { section = it }
 
         when (section) {
@@ -56,10 +56,7 @@ fun ProjectDetailScreen(vm: AppViewModel, id: Long) {
                 if (goals.isEmpty()) Hint("Job을 등록하려면 달성목표가 먼저 필요합니다.")
                 goals.forEach { goal ->
                     val jobs = s.jobsOf(id).filter { it.goalId == goal.id }
-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CodeText(goal.code)
-                        Text(goal.text, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    }
+                    Text(goal.text, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 8.dp))
                     if (jobs.isEmpty()) Hint("Job 없음")
                     jobs.forEach { j -> JobRow(s, j, vm.today) { vm.push(Screen.JobDetail(j.id)) } }
                 }
@@ -99,7 +96,7 @@ private fun ProjectStateButton(vm: AppViewModel, p: Project) {
         p.deletedAt != null -> {}
         p.closedAt != null -> {
             TextButton(onClick = { asking = true }) { Text("다시 진행") }
-            if (asking) ReasonDialog("${p.code} 과제를 다시 진행할까요?", "다시 진행", p.name, true, vm.busy, close) { r ->
+            if (asking) ReasonDialog("과제를 다시 진행할까요?", "다시 진행", p.name, true, vm.busy, close) { r ->
                 vm.save<Unit>("과제를 다시 진행합니다.", { close() }) { it.reopenProject(p.id, r) }
             }
         }
@@ -107,7 +104,7 @@ private fun ProjectStateButton(vm: AppViewModel, p: Project) {
             TextButton(onClick = { asking = true }) { Text("삭제", color = MaterialTheme.colorScheme.error) }
             if (asking) {
                 var reason by rememberSaveable { mutableStateOf("") }
-                Confirm("${p.code} 과제를 삭제할까요?", "삭제", close, enabled = !vm.busy, onConfirm = {
+                Confirm("과제를 삭제할까요?", "삭제", close, enabled = !vm.busy, onConfirm = {
                     vm.save<Unit>("과제를 삭제했습니다.", { close() }) { it.deleteProject(p.id, reason) }
                 }) {
                     Text(p.name)
@@ -124,7 +121,7 @@ private fun ProjectStateButton(vm: AppViewModel, p: Project) {
                 val left = listOfNotNull("Job ${check.openJobs}개".takeIf { check.openJobs > 0 }, "이슈 ${check.openIssues}개".takeIf { check.openIssues > 0 },
                     "할 일 로그 ${check.openLogs}개".takeIf { check.openLogs > 0 })
                 ReasonDialog(
-                    "${p.code} 과제를 마칠까요?", "마치기",
+                    "과제를 마칠까요?", "마치기",
                     p.name + "\n" + when {
                         !stopped -> "완료로 기록합니다."
                         left.isEmpty() -> "완료한 Job이 없어 중단으로 기록합니다."
@@ -153,7 +150,6 @@ fun ManageProjectsScreen(vm: AppViewModel) = Page {
 private fun ManageRow(vm: AppViewModel, p: Project) = Panel({ vm.push(Screen.ProjectDetail(p.id)) }) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            CodeText(p.code)
             Text(p.name, style = MaterialTheme.typography.titleMedium)
             if (p.ended) EndBadge(p)
         }
@@ -171,7 +167,7 @@ fun GoalsScreen(vm: AppViewModel, projectId: Long) {
     var adding by rememberSaveable { mutableStateOf(false) }
     var target by rememberSaveable { mutableStateOf<Long?>(null) }
     Page {
-        Hint("${p.code} ${p.name}")
+        Hint(p.name)
         if (p.ended) EndBadge(p, ", 조회만 가능")
         SectionTitle("달성목표 ${goals.size}") { if (!p.ended) TextButton(onClick = { adding = true }) { Text("목표 추가") } }
         if (goals.isEmpty()) Hint("Job을 등록하려면 달성목표가 먼저 필요합니다.")
@@ -204,7 +200,6 @@ fun GoalsScreen(vm: AppViewModel, projectId: Long) {
 private fun GoalRow(g: Goal, note: String?, action: @Composable () -> Unit) = Panel {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            CodeText(g.code)
             Text(g.text)
             note?.let { Hint(it) }
         }
@@ -221,10 +216,10 @@ private fun ScheduleSection(vm: AppViewModel, project: Project, readOnly: Boolea
         var pred by rememberSaveable { mutableStateOf<Long?>(null) }
         var succ by rememberSaveable { mutableStateOf<Long?>(null) }
         SectionTitle("선후 관계 추가")
-        Picker("이전 Job", s.job(pred), jobs, { "${it.code} ${it.what}" }) { pred = it.id; if (succ == it.id) succ = null }
+        Picker("이전 Job", s.job(pred), jobs, { it.what }) { pred = it.id; if (succ == it.id) succ = null }
         // 순환이 되는 조합은 처음부터 고를 수 없게 한다.
         val candidates = jobs.filter { j -> pred == null || (!Rules.wouldCycle(s.links, pred!!, j.id) && JobLink(pred!!, j.id) !in s.links) }
-        Picker("이후 Job", s.job(succ), candidates, { "${it.code} ${it.what}" }) { succ = it.id }
+        Picker("이후 Job", s.job(succ), candidates, { it.what }) { succ = it.id }
         SaveButton("이 순서로 연결", pred != null && succ != null && !vm.busy) {
             val a = pred; val b = succ
             if (a != null && b != null) vm.save<Unit>("선후 관계를 설정했습니다.", { succ = null }) { it.link(a, b) }
@@ -239,9 +234,9 @@ private fun ScheduleSection(vm: AppViewModel, project: Project, readOnly: Boolea
         if (a != null && b != null) Panel {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("${a.code} ${a.what}")
+                    Text(a.what)
                     Hint("다음에")
-                    Text("${b.code} ${b.what}")
+                    Text(b.what)
                 }
                 if (!readOnly) TextButton(onClick = { vm.save<Unit>("관계를 해제했습니다.") { it.unlink(l.pred, l.succ) } }, enabled = !vm.busy) { Text("해제") }
             }

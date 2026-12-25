@@ -31,7 +31,6 @@ import androidx.core.content.ContextCompat
 import com.gwaje.app.AppViewModel
 import com.gwaje.app.Screen
 import com.gwaje.app.Tab
-import com.gwaje.app.domain.Kind
 
 @Composable
 fun AppRoot(vm: AppViewModel) {
@@ -58,7 +57,10 @@ fun AppRoot(vm: AppViewModel) {
                 navigationIcon = {
                     if (top != null) IconButton(onClick = { vm.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
                 },
-                actions = { if (top == null) MoreMenu(vm) },
+                actions = {
+                    if (top == null && vm.tab == Tab.STATUS) StatusProjectPicker(vm)
+                    if (top == null) MoreMenu(vm)
+                },
             )
         },
         bottomBar = {
@@ -84,7 +86,8 @@ fun AppRoot(vm: AppViewModel) {
         },
         floatingActionButton = {
             val project = (screen as? Screen.ProjectDetail)?.id
-            if ((top == null || (project != null && !vm.data.isReadOnly(project))) && vm.loaded)
+            // 현황은 보기만 하는 화면이라 숫자와 카드를 가리지 않게 등록 버튼을 두지 않는다.
+            if (((top == null && vm.tab != Tab.STATUS) || (project != null && !vm.data.isReadOnly(project))) && vm.loaded)
                 FloatingActionButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, contentDescription = "등록") }
         },
         snackbarHost = { SnackbarHost(snackbar) },
@@ -145,10 +148,10 @@ fun AppRoot(vm: AppViewModel) {
 
 private fun title(screen: Screen?, tab: Tab): String = when (screen) {
     null -> if (tab == Tab.HOME) "과제관리" else tab.label
-    is Screen.ProjectDetail -> Kind.PROJECT.code(screen.id)
-    is Screen.JobDetail -> Kind.JOB.code(screen.id)
-    is Screen.IssueDetail -> Kind.ISSUE.code(screen.id)
-    is Screen.LogDetail -> Kind.LOG.code(screen.id)
+    is Screen.ProjectDetail -> "과제"
+    is Screen.JobDetail -> "Job"
+    is Screen.IssueDetail -> "이슈"
+    is Screen.LogDetail -> "로그"
     is Screen.NewProject -> "과제 등록"
     is Screen.NewJob -> "Job 등록"
     is Screen.NewIssue -> "이슈 등록"

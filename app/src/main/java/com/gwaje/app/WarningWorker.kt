@@ -41,7 +41,7 @@ class WarningWorker(context: Context, params: WorkerParameters) : Worker(context
         )
         val action = warnings.count { it.type == WarningType.ACTION }
         val check = warnings.count { it.type == WarningType.CHECK }
-        val lines = warnings.take(6).joinToString("\n") { "${it.issue.code} ${it.type.label} ${it.days}일째: ${it.issue.problem}" }
+        val lines = warnings.take(6).joinToString("\n") { "${it.type.label} ${it.days}일째: ${it.issue.problem}" }
         val open = PendingIntent.getActivity(
             applicationContext, 0, Intent(applicationContext, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )

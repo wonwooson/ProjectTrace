@@ -70,8 +70,8 @@ private fun CountTile(label: String, count: Int, late: Boolean, modifier: Modifi
         val alert = late && count > 0
         Text(
             "$count", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
-            color = if (alert) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.background(if (alert) MaterialTheme.colorScheme.error else Color.Transparent, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 2.dp),
+            color = if (alert) Color.White else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.background(if (alert) AlertRed else Color.Transparent, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 2.dp),
         )
     }
 }
@@ -101,7 +101,6 @@ private fun TaskRow(vm: AppViewModel, t: Task) {
     val late = !t.done && t.due.isBefore(vm.today)
     Panel({ vm.push(when (t.kind) { Kind.JOB -> Screen.JobDetail(t.id); Kind.ISSUE -> Screen.IssueDetail(t.id); else -> Screen.LogDetail(t.id) }) }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CodeText(t.code)
             Hint(if (t.kind == Kind.ISSUE && !t.done) "이슈 ${s.issue(t.id)!!.stage.label}" else t.kind.label)
             if (t.done) Badge("완료", statusColor(JobStatus.DONE))
             if (t.missed) Badge("목표 미완료", MaterialTheme.colorScheme.error)
@@ -109,6 +108,6 @@ private fun TaskRow(vm: AppViewModel, t: Task) {
             Text(if (t.done) "~${t.due}" else dDay(t.due, vm.today), color = if (late) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Text(t.text, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Hint(listOfNotNull(s.project(job?.projectId)?.name, job?.takeIf { t.kind != Kind.JOB }?.let { "${it.code} ${it.what}" }).joinToString(" > ").ifEmpty { "미연결" })
+        Hint(listOfNotNull(s.project(job?.projectId)?.name, job?.takeIf { t.kind != Kind.JOB }?.what).joinToString(" > ").ifEmpty { "미연결" })
     }
 }

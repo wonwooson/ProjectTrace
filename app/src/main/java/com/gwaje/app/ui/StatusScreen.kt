@@ -8,6 +8,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -32,19 +34,15 @@ import java.time.temporal.ChronoUnit
 fun StatusScreen(vm: AppViewModel) {
     val s = vm.data
     val filter = s.activeProjects.firstOrNull { it.id == vm.statusProject }
-    val shown = if (filter == null) s.activeProjects else listOf(filter)
+    val shown = if (filter == null) Rules.byUrgency(s, s.activeProjects, vm.today) else listOf(filter)
 
     Page {
         Row(Modifier.horizontalScroll(rememberScrollState())) {
             Choice(StatusView.entries.map { it.label }, vm.statusView.ordinal) { vm.statusView = StatusView.entries[it] }
         }
-        // null 은 "전체 과제"
-        Picker("과제", filter, listOf<Project?>(null) + s.activeProjects, { it?.let { p -> "${p.code} ${p.name}" } ?: "전체 과제" }, placeholder = "전체 과제") {
-            vm.statusProject = it?.id
-        }
-        if (shown.isEmpty()) Hint("등록된 과제가 없습니다. ＋ 버튼으로 과제를 등록하세요.")
+        if (shown.isEmpty()) Hint("등록된 과제가 없습니다. 과제 탭에서 등록하세요.")
         else when (vm.statusView) {
-            StatusView.SUMMARY -> shown.forEach { SummaryCard(vm, it) }
+            StatusView.SUMMARY -> shown.forEach { SummaryCard(vm, it, showGoals = shown.size == 1) }
             StatusView.TIMELINE -> TimelineView(vm, shown)
             StatusView.FLOW -> shown.forEach { FlowView(vm, it) }
             StatusView.BOARD -> BoardView(vm, shown)
@@ -52,41 +50,49 @@ fun StatusScreen(vm: AppViewModel) {
     }
 }
 
+/** 제목 줄의 과제 선택. 네 가지 보기에 모두 적용된다. */
+@Composable
+fun StatusProjectPicker(vm: AppViewModel) {
+    val s = vm.data
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }) {
+            Text(s.activeProjects.firstOrNull { it.id == vm.statusProject }?.name ?: "전체 과제", maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = "과제 선택")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            // null 은 전체 과제다.
+            (listOf<Project?>(null) + s.activeProjects).forEach { p ->
+                DropdownMenuItem(text = { Text(p?.name ?: "전체 과제", maxLines = 2, overflow = TextOverflow.Ellipsis) }, onClick = { open = false; vm.statusProject = p?.id })
+            }
+        }
+    }
+}
+
 // ---------- 1. 요약 ----------
 @Composable
-fun SummaryCard(vm: AppViewModel, project: Project, linkToDetail: Boolean = true) {
+private fun SummaryCard(vm: AppViewModel, project: Project, showGoals: Boolean) {
     val s = vm.data
-    val jobs = s.jobsOf(project.id)
-    val p = Rules.progress(s, jobs, vm.today)
-    val issues = s.issuesOf(project.id)
-    val open = issues.count { it.stage != IssueStage.CLOSED }
-    val warned = issues.count { Rules.warning(it, vm.today) != null }
-
-    Panel(if (linkToDetail) ({ vm.push(Screen.ProjectDetail(project.id)) }) else null) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                CodeText(project.code)
-                Text(project.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            }
-            Text("${p.percent}%", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+    val b = Rules.brief(s, project.id, vm.today)
+    val p = b.progress
+    val alert = MaterialTheme.colorScheme.error
+    val normal = MaterialTheme.colorScheme.onSurfaceVariant
+    Panel({ vm.push(Screen.ProjectDetail(project.id)) }) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(project.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (p.total > 0) Text("${p.percent}%", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         }
-        ProgressBar(p, 12)
+        ProgressBar(p, 10)
         if (p.total == 0) Hint("등록된 Job이 없습니다.")
-        else {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                listOf(JobStatus.DONE to p.done, JobStatus.ACTIVE to p.active, JobStatus.LATE to p.late, JobStatus.WAITING to p.waiting).forEach { (st, n) ->
-                    Text("${st.label} $n", color = statusColor(st), style = MaterialTheme.typography.labelLarge)
-                }
-            }
-            Hint("오늘까지 기한인 Job 기준 계획 ${p.plannedPercent}%, 실제 완료 ${p.percent}%")
+        else Hint("${p.done}/${p.total} 완료, 진행 ${p.active}, 대기 ${p.waiting}")
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            val style = MaterialTheme.typography.labelLarge
+            Text("지연 ${p.late}", color = if (p.late > 0) alert else normal, style = style)
+            Text("1주 이내 마감 ${b.weekDue}", color = normal, style = style)
+            Text("이슈 ${b.openIssues}" + if (b.lateIssues > 0) " (지연 ${b.lateIssues})" else "", color = if (b.lateIssues > 0) alert else normal, style = style)
         }
-        if (open > 0) Text(
-            "열린 이슈 $open" + if (warned > 0) ", 경고 $warned" else "",
-            color = if (warned > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        s.goalsOf(project.id).forEach { goal ->
-            val g = Rules.progress(s, jobs.filter { it.goalId == goal.id }, vm.today)
+        if (showGoals) s.goalsOf(project.id).forEach { goal ->
+            val g = Rules.progress(s, s.jobsOf(project.id).filter { it.goalId == goal.id }, vm.today)
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(goal.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
@@ -106,7 +112,7 @@ fun TimelineView(vm: AppViewModel, projects: List<Project>) {
     var scale by rememberSaveable { mutableStateOf(1) }
     Choice(listOf("일", "주", "월"), scale) { scale = it }
     projects.forEach { Timeline(vm, it, scale) }
-    Hint("막대의 시작은 계산한 값입니다. 이전 Job이 있으면 그 다음 날, 없으면 과제 시작일과 등록일 중 늦은 날입니다. 세로선은 오늘입니다.")
+    Hint("막대의 시작은 계산한 값입니다. 이전 Job이 있으면 그 다음 날, 없으면 과제 시작일과 등록일 중 늦은 날입니다. 막대 옆 날짜는 기한이고, 끝난 Job은 완료일입니다. 세로선은 오늘입니다.")
 }
 
 @Composable
@@ -114,7 +120,7 @@ private fun Timeline(vm: AppViewModel, project: Project, scale: Int) {
     val s = vm.data
     val today = vm.today
     val bars = Rules.gantt(s, project.id, today)
-    SectionTitle("${project.code} ${project.name}")
+    SectionTitle(project.name)
     if (bars.isEmpty()) { Hint("등록된 Job이 없습니다."); return }
 
     val first = minOf(bars.minOf { it.start }, today).minusDays(3)
@@ -142,13 +148,13 @@ private fun Timeline(vm: AppViewModel, project: Project, scale: Int) {
             Spacer(Modifier.height(HEAD))
             bars.forEach { b ->
                 Column(Modifier.height(ROW).fillMaxWidth().clickable { vm.push(Screen.JobDetail(b.job.id)) }, verticalArrangement = Arrangement.Center) {
-                    CodeText(b.job.code, statusColor(b.status))
-                    Text(b.job.what, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                    Text(b.job.what, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
         Box(Modifier.horizontalScroll(scroll)) {
-            Box(Modifier.width(dayW * days).height(HEAD + ROW * bars.size)) {
+            // 마지막 막대의 날짜가 잘리지 않게 오른쪽을 비운다.
+            Box(Modifier.width(dayW * days + 40.dp).height(HEAD + ROW * bars.size)) {
                 Canvas(Modifier.fillMaxSize()) {
                     marks.forEach { m -> drawLine(grid, Offset(x(m).toPx(), HEAD.toPx()), Offset(x(m).toPx(), size.height)) }
                     bars.forEachIndexed { i, b ->
@@ -177,12 +183,15 @@ private fun Timeline(vm: AppViewModel, project: Project, scale: Int) {
                     // 대기는 테두리, 나머지는 채움으로 색 외에도 구분된다.
                     Box((if (b.status == JobStatus.WAITING) base.background(color.copy(alpha = 0.15f)).border(1.5.dp, color, RoundedCornerShape(5.dp)) else base.background(color))
                         .clickable { vm.push(Screen.JobDetail(b.job.id)) })
+                    Text("${b.end.monthValue}/${b.end.dayOfMonth}", softWrap = false, style = MaterialTheme.typography.labelSmall,
+                        color = if (b.status == JobStatus.LATE) color else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.offset(x = x(b.start) + width + 8.dp, y = HEAD + ROW * i + 16.dp).background(MaterialTheme.colorScheme.surfaceContainerLow))
                 }
             }
         }
     }
     bars.filter { it.conflict }.forEach {
-        Text("${it.job.code}: 이전 Job의 기한이 더 늦습니다", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        Text("'${it.job.what.brief()}': 이전 Job의 기한이 더 늦습니다", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -190,9 +199,20 @@ private fun Timeline(vm: AppViewModel, project: Project, scale: Int) {
 @Composable
 fun FlowView(vm: AppViewModel, project: Project) {
     val s = vm.data
-    val jobs = s.jobsOf(project.id)
-    SectionTitle("${project.code} ${project.name}")
-    if (jobs.isEmpty()) { Hint("등록된 Job이 없습니다."); return }
+    val all = s.jobsOf(project.id)
+    SectionTitle(project.name)
+    if (all.isEmpty()) { Hint("등록된 Job이 없습니다."); return }
+    val (jobs, free) = Rules.splitLinked(all, s.links)
+    if (jobs.isNotEmpty()) FlowChart(vm, jobs)
+    if (free.isNotEmpty()) {
+        Hint(if (jobs.isEmpty()) "선후 관계가 없어 모두 병행할 수 있습니다." else "선후 관계 없이 병행 가능 ${free.size}")
+        free.sortedWith(compareBy({ it.done }, { it.due })).forEach { j -> CompactJobRow(vm, j, null) }
+    }
+}
+
+@Composable
+private fun FlowChart(vm: AppViewModel, jobs: List<Job>) {
+    val s = vm.data
     val layers = Rules.layers(jobs, s.links)
     val cellW = 148.dp; val cellH = 76.dp; val gapX = 36.dp; val gapY = 12.dp; val head = 26.dp
     val pos = HashMap<Long, Pair<Int, Int>>()
@@ -241,8 +261,9 @@ fun FlowView(vm: AppViewModel, project: Project) {
                             .clickable { vm.push(Screen.JobDetail(j.id)) }.padding(horizontal = 10.dp, vertical = 6.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            CodeText(j.code); Spacer(Modifier.weight(1f))
                             Text(st.label, color = statusColor(st), style = MaterialTheme.typography.labelMedium, softWrap = false)
+                            Spacer(Modifier.weight(1f))
+                            if (!j.done) Hint("${j.due.monthValue}/${j.due.dayOfMonth}")
                         }
                         Text(j.what, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                     }
@@ -253,27 +274,33 @@ fun FlowView(vm: AppViewModel, project: Project) {
 }
 
 // ---------- 4. 보드 ----------
+/** 급한 상태부터 위에서 아래로 쌓는다. 끝난 Job 은 많아지므로 접어 둔다. */
 @Composable
 fun BoardView(vm: AppViewModel, projects: List<Project>) {
     val s = vm.data
+    var showDone by rememberSaveable { mutableStateOf(false) }
     val byStatus = projects.flatMap { s.jobsOf(it.id) }.groupBy { Rules.status(s, it, vm.today) }
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        listOf(JobStatus.LATE, JobStatus.ACTIVE, JobStatus.WAITING, JobStatus.DONE).forEach { st ->
-            val list = byStatus[st].orEmpty().let { l -> if (st == JobStatus.DONE) l.sortedByDescending { it.completedAt } else l.sortedBy { it.due } }
-            Column(
-                Modifier.width(232.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("${st.label} ${list.size}", color = statusColor(st), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                if (list.isEmpty()) Hint("없음")
-                list.forEach { j ->
-                    Panel({ vm.push(Screen.JobDetail(j.id)) }) {
-                        Row { CodeText(j.code); Spacer(Modifier.weight(1f)); Hint(if (j.done) "완료" else dDay(j.due, vm.today)) }
-                        Text(j.what, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                        if (projects.size > 1) Hint(s.project(j.projectId)?.name.orEmpty())
-                    }
-                }
-            }
+    listOf(JobStatus.LATE, JobStatus.ACTIVE, JobStatus.WAITING, JobStatus.DONE).forEach { st ->
+        val done = st == JobStatus.DONE
+        val list = byStatus[st].orEmpty().let { l -> if (done) l.sortedByDescending { it.completedAt } else l.sortedBy { it.due } }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("${st.label} ${list.size}", color = statusColor(st), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            if (done && list.isNotEmpty()) TextButton(onClick = { showDone = !showDone }) { Text(if (showDone) "접기" else "펼치기") }
         }
+        if (!done || showDone) list.forEach { j -> CompactJobRow(vm, j, if (projects.size > 1) s.project(j.projectId)?.name else null, showStatus = false) }
+    }
+}
+
+@Composable
+private fun CompactJobRow(vm: AppViewModel, j: Job, project: String?, showStatus: Boolean = true) {
+    val st = Rules.status(vm.data, j, vm.today)
+    Panel({ vm.push(Screen.JobDetail(j.id)) }) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (showStatus) StatusBadge(st)
+            Text(j.what, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(j.completedAt?.let { "${it.toLocalDate()}" } ?: dDay(j.due, vm.today), style = MaterialTheme.typography.bodySmall,
+                color = if (st == JobStatus.LATE) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        project?.let { Hint(it) }
     }
 }

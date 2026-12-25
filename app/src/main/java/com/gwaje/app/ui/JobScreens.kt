@@ -23,7 +23,7 @@ fun JobDetailScreen(vm: AppViewModel, id: Long) {
     var undoing by rememberSaveable { mutableStateOf(false) }
 
     Page {
-        Hint("${project.code} ${project.name} > ${s.goal(job.goalId)?.text.orEmpty()}")
+        Hint("${project.name} > ${s.goal(job.goalId)?.text.orEmpty()}")
         Text(job.what, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (job.canceled) CanceledBadge() else StatusBadge(Rules.status(s, job, vm.today))
@@ -33,7 +33,7 @@ fun JobDetailScreen(vm: AppViewModel, id: Long) {
             if (!job.done && !readOnly) TextButton(onClick = { changing = true }) { Text("기한 변경") }
         }
         LockHint(s, job, self = true)
-        if (job.done) Hint("${job.completedAt?.formatTime().orEmpty()} 완료, 완료 로그 ${job.completedLogId?.let { Kind.LOG.code(it) }.orEmpty()}")
+        if (job.done) Hint("${job.completedAt?.formatTime().orEmpty()} 완료")
         if (!job.canceled && Rules.dueConflict(s, job)) Text("이전 Job의 기한이 이 Job보다 늦습니다.", color = MaterialTheme.colorScheme.error)
 
         if (!readOnly) {
@@ -67,7 +67,7 @@ fun JobDetailScreen(vm: AppViewModel, id: Long) {
                 else CancelButton(vm, Kind.JOB, id, job.canceled, listOfNotNull(
                     "목록과 계산에서 빠지고 기록은 남습니다. 나중에 되돌릴 수 있습니다.",
                     "이 Job의 이슈 ${issues.size}개도 목록과 경고에서 빠집니다.".takeIf { issues.isNotEmpty() },
-                    "더 이상 이 Job을 기다리지 않는 Job: ${succs.joinToString { it.code }}".takeIf { succs.isNotEmpty() },
+                    "더 이상 이 Job을 기다리지 않는 Job: ${jobNames(succs)}".takeIf { succs.isNotEmpty() },
                     "앞뒤 Job은 자동으로 연결하지 않습니다. 필요하면 과제의 일정에서 연결하세요.".takeIf { preds.isNotEmpty() && succs.isNotEmpty() },
                 ).joinToString("\n"))
             }
@@ -77,9 +77,9 @@ fun JobDetailScreen(vm: AppViewModel, id: Long) {
     if (undoing) {
         val finished = s.succsOf(id).filter { it.done }
         ReasonDialog(
-            "${job.code} 완료를 되돌릴까요?", "완료 되돌리기",
+            "Job 완료를 되돌릴까요?", "완료 되돌리기",
             "완료 로그는 그대로 남습니다. 다시 완료하려면 새 로그를 써야 합니다." +
-                if (finished.isEmpty()) "" else "\n이미 완료된 이후 Job: ${finished.joinToString { it.code }}",
+                if (finished.isEmpty()) "" else "\n이미 완료된 이후 Job: ${jobNames(finished)}",
             true, vm.busy, { undoing = false },
         ) { r -> vm.save<Unit>("완료를 되돌렸습니다.", { undoing = false }) { it.undoComplete(id, r) } }
     }
@@ -105,23 +105,23 @@ fun NewJobScreen(vm: AppViewModel, initialProject: Long?) {
     val together = jobs.filter { j -> !j.done && s.predsOf(j.id).map { it.id }.toSet() == preds.map { it.id }.toSet() }
 
     Page {
-        Picker("과제", s.project(projectId), s.activeProjects, { "${it.code} ${it.name}" }, "먼저 과제를 등록하세요") {
+        Picker("과제", s.project(projectId), s.activeProjects, { it.name }, "먼저 과제를 등록하세요") {
             if (projectId != it.id) { projectId = it.id; goalId = null; predIds = null }
         }
-        Picker("달성목표", goal, goals, { "${it.code} ${it.text}" }, if (projectId == null) "과제를 먼저 선택하세요" else "과제에 달성목표를 먼저 추가하세요") { goalId = it.id }
+        Picker("달성목표", goal, goals, { it.text }, if (projectId == null) "과제를 먼저 선택하세요" else "과제에 달성목표를 먼저 추가하세요") { goalId = it.id }
         Field("무엇을", what, { what = it }, lines = 2)
         DateField("언제까지", due) { due = it }
         if (jobs.isNotEmpty()) {
-            MultiPicker("이전 Job (여러 개 선택 가능)", preds, jobs.asReversed(), { it.code }, { "${it.code} ${it.what}" }, "없음") { j ->
+            MultiPicker("이전 Job (여러 개 선택 가능)", preds, jobs.asReversed(), { it.what.brief() }, { it.what }, "없음") { j ->
                 val now = preds.map { it.id }
                 predIds = if (j.id in now) now - j.id else now + j.id
             }
             Hint(
-                (if (preds.isEmpty()) "다른 Job을 기다리지 않고 시작합니다." else "${preds.joinToString { it.code }} 완료 후 시작합니다.") +
-                    (if (together.isEmpty()) "" else " ${together.joinToString { it.code }}도 같은 때에 시작할 수 있습니다.") +
+                (if (preds.isEmpty()) "다른 Job을 기다리지 않고 시작합니다." else "${jobNames(preds)} 완료 후 시작합니다.") +
+                    (if (together.isEmpty()) "" else " ${jobNames(together)}도 같은 때에 시작할 수 있습니다.") +
                     " 나중에 과제의 일정에서 바꿀 수 있습니다."
             )
-            preds.filter { !it.done && it.due.isAfter(due) }.forEach { Text("${it.code}의 기한(${it.due})이 이 Job보다 늦습니다.", color = MaterialTheme.colorScheme.error) }
+            preds.filter { !it.done && it.due.isAfter(due) }.forEach { Text("'${it.what.brief()}'의 기한(${it.due})이 이 Job보다 늦습니다.", color = MaterialTheme.colorScheme.error) }
         }
         Hint("등록 후 내용은 고칠 수 없고, 기한은 사유를 남기고 바꿀 수 있습니다.")
         SaveButton("Job 등록", goal != null && what.isNotBlank() && !vm.busy) {

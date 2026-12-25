@@ -40,6 +40,11 @@ fun dDay(due: LocalDate, today: LocalDate): String {
     return when { d == 0L -> "오늘"; d > 0 -> "D-$d"; else -> "${-d}일 지남" }
 }
 
+/** 문장 안에 여러 이름을 넣을 때 쓰는 짧은 이름. */
+fun String.brief(max: Int = 16): String = lineSequence().first().let { if (it.length > max) it.take(max) + "…" else it }
+
+fun jobNames(jobs: List<Job>): String = jobs.joinToString { "'${it.what.brief()}'" }
+
 @Composable
 fun CodeText(code: String, color: Color = MaterialTheme.colorScheme.primary) {
     Text(code, color = color, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold,
@@ -225,11 +230,10 @@ fun CancelButton(vm: AppViewModel, kind: Kind, id: Long, canceled: Boolean, note
 
 @Composable
 fun CancelDialog(vm: AppViewModel, kind: Kind, id: Long, canceled: Boolean, note: String = "", allowed: Boolean = true, onDismiss: () -> Unit) {
-    val code = kind.code(id)
-    if (canceled) ReasonDialog("$code 취소를 되돌릴까요?", "취소 되돌리기", "다시 목록과 계산에 포함됩니다.", true, vm.busy, onDismiss) { r ->
+    if (canceled) ReasonDialog("이 ${kind.label}의 취소를 되돌릴까요?", "취소 되돌리기", "다시 목록과 계산에 포함됩니다.", true, vm.busy, onDismiss) { r ->
         vm.save<Unit>("취소를 되돌렸습니다.", { onDismiss() }) { it.uncancel(kind, id, r) }
     }
-    else ReasonDialog("$code 등록을 취소할까요?", "등록 취소", note.ifEmpty { "목록과 계산에서 빠지고 기록은 남습니다. 나중에 되돌릴 수 있습니다." }, true, vm.busy, onDismiss, allowed) { r ->
+    else ReasonDialog("이 ${kind.label} 등록을 취소할까요?", "등록 취소", note.ifEmpty { "목록과 계산에서 빠지고 기록은 남습니다. 나중에 되돌릴 수 있습니다." }, true, vm.busy, onDismiss, allowed) { r ->
         vm.save<Unit>("등록을 취소했습니다.", { onDismiss() }) { it.cancel(kind, id, r) }
     }
 }
@@ -242,8 +246,8 @@ fun LockHint(s: Snapshot, job: Job, self: Boolean = false) {
     val text = when {
         project?.deletedAt != null -> "삭제한 과제라 조회만 할 수 있습니다."
         project?.closedAt != null -> "마친 과제라 조회만 할 수 있습니다. 설정의 '과제 관리'에서 다시 진행할 수 있습니다."
-        !self && job.canceled -> "취소한 Job에 속해 조회만 할 수 있습니다. 먼저 되돌릴 항목: ${job.code}"
-        self && goal?.canceled == true -> "달성목표도 취소되어 있습니다. 먼저 되돌릴 항목: ${goal.code}"
+        !self && job.canceled -> "취소한 Job에 속해 조회만 할 수 있습니다. 먼저 되돌릴 항목: ${job.what}"
+        self && goal?.canceled == true -> "달성목표도 취소되어 있습니다. 먼저 되돌릴 항목: ${goal.text}"
         else -> return
     }
     Hint(text)
@@ -282,14 +286,11 @@ fun TargetButton(vm: AppViewModel, kind: Kind, id: Long) {
 @Composable
 fun CanceledBadge() = Badge("취소됨", MaterialTheme.colorScheme.onSurfaceVariant)
 
-/** 완료·진행·지연·대기의 비율을 한 줄로 보여준다. */
+/** 완료한 비율만 채운다. 진행, 지연, 대기는 글자로 보여준다. */
 @Composable
 fun ProgressBar(p: Progress, height: Int = 10) {
-    Row(Modifier.fillMaxWidth().height(height.dp).clip(RoundedCornerShape(5.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
-        listOf(JobStatus.DONE to p.done, JobStatus.ACTIVE to p.active, JobStatus.LATE to p.late).forEach { (status, n) ->
-            if (n > 0) Box(Modifier.weight(n.toFloat()).fillMaxHeight().background(statusColor(status)))
-        }
-        if (p.waiting > 0) Box(Modifier.weight(p.waiting.toFloat()))
+    Box(Modifier.fillMaxWidth().height(height.dp).clip(RoundedCornerShape(5.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+        if (p.done > 0) Box(Modifier.fillMaxWidth(p.fraction).fillMaxHeight().background(statusColor(JobStatus.DONE)))
     }
 }
 
@@ -297,13 +298,12 @@ fun ProgressBar(p: Progress, height: Int = 10) {
 fun JobRow(s: Snapshot, job: Job, today: LocalDate, showProject: Boolean = false, onClick: () -> Unit) {
     Panel(onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CodeText(job.code)
             if (job.canceled) CanceledBadge() else StatusBadge(Rules.status(s, job, today))
             Spacer(Modifier.weight(1f))
             Hint(if (job.done || job.canceled) "~${job.due}" else "~${job.due}  ${dDay(job.due, today)}")
         }
         Text(job.what, style = MaterialTheme.typography.bodyLarge)
-        if (showProject) s.project(job.projectId)?.let { Hint("${it.code} ${it.name}") }
+        if (showProject) s.project(job.projectId)?.let { Hint(it.name) }
         if (!job.canceled && Rules.dueConflict(s, job)) Text("이전 Job의 기한이 이 Job보다 늦습니다", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -313,12 +313,11 @@ fun IssueRow(s: Snapshot, issue: Issue, today: LocalDate, onClick: () -> Unit) {
     val w = Rules.warning(issue, today)
     Panel(onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CodeText(issue.code)
             if (issue.canceled) CanceledBadge() else Badge(issue.stage.label, statusColor(if (issue.stage == IssueStage.CLOSED) JobStatus.DONE else JobStatus.ACTIVE))
             if (w != null && !s.locked(issue)) Badge("경고 ${w.type.label} ${w.days}일째", MaterialTheme.colorScheme.error)
         }
         Text(issue.problem, style = MaterialTheme.typography.bodyLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        s.job(issue.jobId)?.let { j -> Hint("${s.project(j.projectId)?.name.orEmpty()} > ${j.code} ${j.what}") }
+        s.job(issue.jobId)?.let { j -> Hint("${s.project(j.projectId)?.name.orEmpty()} > ${j.what}") }
     }
 }
 
@@ -326,7 +325,6 @@ fun IssueRow(s: Snapshot, issue: Issue, today: LocalDate, onClick: () -> Unit) {
 fun LogRow(s: Snapshot, log: LogEntry, onClick: () -> Unit) {
     Panel(onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CodeText(log.code)
             if (log.canceled) CanceledBadge()
             if (!log.linked) Badge("미연결", MaterialTheme.colorScheme.secondary)
             if (s.job(log.jobId)?.completedLogId == log.id) Badge("Job 완료", statusColor(JobStatus.DONE))
@@ -341,6 +339,6 @@ fun LogRow(s: Snapshot, log: LogEntry, onClick: () -> Unit) {
 
 fun linkText(s: Snapshot, log: LogEntry): String? {
     val project = s.projectOf(log)?.name ?: return null
-    val target = s.job(log.jobId)?.let { "${it.code} ${it.what}" } ?: s.issue(log.issueId)?.let { "${it.code} ${it.problem}" }
+    val target = s.job(log.jobId)?.what ?: s.issue(log.issueId)?.problem
     return "$project > $target"
 }
