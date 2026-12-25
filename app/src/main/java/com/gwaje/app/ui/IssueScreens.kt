@@ -35,20 +35,18 @@ fun IssueDetailScreen(vm: AppViewModel, id: Long) {
     val job = s.job(issue.jobId) ?: return
     val readOnly = s.locked(issue)
     var changing by rememberSaveable { mutableStateOf(false) }
-    val w = if (readOnly) null else Rules.warning(issue, vm.today)
 
     Page {
         Hint("${s.project(job.projectId)?.name.orEmpty()} > ${job.what}")
         if (issue.canceled) CanceledBadge()
         LockHint(s, job)
-        if (w != null) Badge("경고: ${w.type.label} ${w.days}일째", MaterialTheme.colorScheme.error)
 
         issue.due?.let { due ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("${if (issue.stage == IssueStage.PROBLEM) "조치" else "확인"} 기한 $due")
-                if (!issue.canceled) Hint(dDay(due, vm.today))
+                if (!issue.canceled) DueText(due, vm.today)
                 Spacer(Modifier.weight(1f))
-                if (!readOnly) TextButton(onClick = { changing = true }) { Text("기한 변경") }
+                if (!readOnly) PillButton(onClick = { changing = true }) { Text("기한 변경") }
             }
         }
         TargetButton(vm, Kind.ISSUE, id)
@@ -67,9 +65,9 @@ fun IssueDetailScreen(vm: AppViewModel, id: Long) {
 
         val logs = s.logs.filter { it.issueId == id && !it.canceled }
         SectionTitle("로그 ${logs.size}") {
-            if (!readOnly) TextButton(onClick = { vm.push(Screen.NewLog(job.projectId, null, id, false)) }) { Text("로그 쓰기") }
+            if (!readOnly) PillButton(onClick = { vm.push(Screen.NewLog(job.projectId, null, id, false)) }) { Text("로그 쓰기") }
         }
-        logs.forEach { l -> LogRow(s, l) { vm.push(Screen.LogDetail(l.id)) } }
+        logs.forEach { l -> LogRow(s, l, vm.today) { vm.push(Screen.LogDetail(l.id)) } }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!s.locked(job)) CancelButton(vm, Kind.ISSUE, id, issue.canceled)
         }

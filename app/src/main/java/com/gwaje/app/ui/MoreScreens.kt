@@ -123,7 +123,7 @@ fun BackupScreen(vm: AppViewModel) {
             Panel {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) { Text(f.name.substringBeforeLast('-')); Hint(f.lastModified().formatTime()) }
-                    TextButton(onClick = { vm.save<String>("백업 파일을 읽었습니다.", { pending = it }) { f.readText() } }, enabled = !vm.busy) { Text("복원") }
+                    PillButton(onClick = { vm.save<String>("백업 파일을 읽었습니다.", { pending = it }) { f.readText() } }, enabled = !vm.busy) { Text("복원") }
                 }
             }
         }
@@ -148,6 +148,20 @@ fun SettingsScreen(vm: AppViewModel) {
         Panel({ vm.push(Screen.History) }) {
             Text("이력 관리", style = MaterialTheme.typography.titleMedium)
             Hint("전체 또는 과제별 변경 이력과 검색")
+        }
+        SectionTitle("화면")
+        Panel {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("색각 이상용 색", style = MaterialTheme.typography.titleMedium)
+                    Hint("지연, 진행, 대기, 완료를 구분하기 쉬운 색으로 바꿉니다.")
+                }
+                Switch(checked = vm.safeColors, onCheckedChange = { vm.chooseSafeColors(it) })
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                listOf(JobStatus.LATE, JobStatus.ACTIVE, JobStatus.WAITING, JobStatus.DONE).forEach { StatusBadge(it) }
+                WarnText("오늘")
+            }
         }
         SectionTitle("알림")
         Text("이슈 경고를 하루 한 번, 오전 9시 무렵에 알립니다. 휴대폰 절전 상태에 따라 늦어질 수 있습니다.")
@@ -178,6 +192,7 @@ fun HelpScreen() = Page {
         "Job 상태" to "대기는 이전 Job이 남은 상태, 진행은 시작할 수 있는 상태, 지연은 기한이 지난 상태입니다.",
         "과제 열기" to "현황의 요약에서 과제를 누르면 그 과제의 Job, 이슈, 로그, 선후 관계가 열립니다. 위쪽 진행률을 누르면 목적과 시작일이 나옵니다.",
         "현황 네 가지" to "요약은 진행률, 타임라인은 기간과 지연, 흐름도는 순서와 병행, 보드는 상태별 Job을 볼 때 씁니다.",
+        "색의 뜻" to "빨강은 기한이 지난 것, 노랑은 오늘 마감과 주의, 파랑은 지금 할 수 있는 것, 초록은 완료, 회색은 대기와 취소입니다. 버튼에는 색을 쓰지 않습니다. 색을 구분하기 어려우면 설정에서 '색각 이상용 색'을 켜세요.",
         "추적" to "모든 등록과 변경은 지울 수 없는 이력으로 남습니다. 설정의 '이력 관리'에서 과제나 내용으로 찾을 수 있습니다. 이력에는 항목을 정확히 가리키도록 J-003 같은 번호를 함께 보여줍니다.",
     ).forEach { (t, b) -> SectionTitle(t); Text(b) }
 }

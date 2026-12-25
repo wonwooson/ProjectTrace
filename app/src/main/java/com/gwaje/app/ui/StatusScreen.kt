@@ -56,7 +56,7 @@ fun StatusProjectPicker(vm: AppViewModel) {
     val s = vm.data
     var open by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { open = true }) {
+        PillButton(onClick = { open = true }) {
             Text(s.activeProjects.firstOrNull { it.id == vm.statusProject }?.name ?: "전체 과제", maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
             Icon(Icons.Filled.ArrowDropDown, contentDescription = "과제 선택")
         }
@@ -89,7 +89,8 @@ private fun SummaryCard(vm: AppViewModel, project: Project, showGoals: Boolean) 
             val style = MaterialTheme.typography.labelLarge
             Text("지연 ${p.late}", color = if (p.late > 0) alert else normal, style = style)
             Text("1주 이내 마감 ${b.weekDue}", color = normal, style = style)
-            Text("이슈 ${b.openIssues}" + if (b.lateIssues > 0) " (지연 ${b.lateIssues})" else "", color = if (b.lateIssues > 0) alert else normal, style = style)
+            Text("이슈 ${b.openIssues}", color = normal, style = style)
+            if (b.lateIssues > 0) Text("이슈 지연 ${b.lateIssues}", color = alert, style = style)
         }
         if (showGoals) s.goalsOf(project.id).forEach { goal ->
             val g = Rules.progress(s, s.jobsOf(project.id).filter { it.goalId == goal.id }, vm.today)
@@ -111,6 +112,10 @@ private val HEAD = 28.dp
 fun TimelineView(vm: AppViewModel, projects: List<Project>) {
     var scale by rememberSaveable { mutableStateOf(1) }
     Choice(listOf("일", "주", "월"), scale) { scale = it }
+    // 막대에는 글자가 없으므로 색의 뜻을 적어 둔다.
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        listOf(JobStatus.LATE, JobStatus.ACTIVE, JobStatus.WAITING, JobStatus.DONE).forEach { Text("■ ${it.label}", color = statusColor(it), style = MaterialTheme.typography.labelLarge) }
+    }
     projects.forEach { Timeline(vm, it, scale) }
     Hint("막대의 시작은 계산한 값입니다. 이전 Job이 있으면 그 다음 날, 없으면 과제 시작일과 등록일 중 늦은 날입니다. 막대 옆 날짜는 기한이고, 끝난 Job은 완료일입니다. 세로선은 오늘입니다.")
 }
@@ -138,7 +143,7 @@ private fun Timeline(vm: AppViewModel, project: Project, scale: Int) {
     }
     val grid = MaterialTheme.colorScheme.outlineVariant
     val line = MaterialTheme.colorScheme.outline
-    val now = MaterialTheme.colorScheme.error
+    val now = MaterialTheme.colorScheme.onSurface
     val marks = (0 until days).map { first.plusDays(it.toLong()) }.filter {
         when (scale) { 0 -> it.dayOfWeek.value == 1; 1 -> it.dayOfMonth == 1 || it.dayOfMonth == 15; else -> it.dayOfMonth == 1 }
     }
@@ -191,7 +196,7 @@ private fun Timeline(vm: AppViewModel, project: Project, scale: Int) {
         }
     }
     bars.filter { it.conflict }.forEach {
-        Text("'${it.job.what.brief()}': 이전 Job의 기한이 더 늦습니다", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        WarnText("'${it.job.what.brief()}': 이전 Job의 기한이 더 늦습니다")
     }
 }
 
@@ -285,7 +290,7 @@ fun BoardView(vm: AppViewModel, projects: List<Project>) {
         val list = byStatus[st].orEmpty().let { l -> if (done) l.sortedByDescending { it.completedAt } else l.sortedBy { it.due } }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("${st.label} ${list.size}", color = statusColor(st), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            if (done && list.isNotEmpty()) TextButton(onClick = { showDone = !showDone }) { Text(if (showDone) "접기" else "펼치기") }
+            if (done && list.isNotEmpty()) PillButton(onClick = { showDone = !showDone }) { Text(if (showDone) "접기" else "펼치기") }
         }
         if (!done || showDone) list.forEach { j -> CompactJobRow(vm, j, if (projects.size > 1) s.project(j.projectId)?.name else null, showStatus = false) }
     }
@@ -298,10 +303,9 @@ fun CompactJobRow(vm: AppViewModel, j: Job, project: String?, showStatus: Boolea
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (showStatus) StatusBadge(st)
             Text(j.what, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Text(j.completedAt?.let { "${it.toLocalDate()}" } ?: dDay(j.due, vm.today), style = MaterialTheme.typography.bodySmall,
-                color = if (st == JobStatus.LATE) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            j.completedAt?.let { Hint("${it.toLocalDate()}") } ?: DueText(j.due, vm.today)
         }
         project?.let { Hint(it) }
-        if (showConflict && Rules.dueConflict(vm.data, j)) Text("이전 Job의 기한이 이 Job보다 늦습니다", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        if (showConflict && Rules.dueConflict(vm.data, j)) WarnText("이전 Job의 기한이 이 Job보다 늦습니다")
     }
 }

@@ -14,7 +14,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { AppTheme { AppRoot(vm) } }
+        setContent { AppTheme(vm.safeColors) { AppRoot(vm) } }
     }
 
     override fun onResume() {

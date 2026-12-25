@@ -52,7 +52,7 @@ fun ProjectDetailScreen(vm: AppViewModel, id: Long) {
         when (section) {
             0 -> {
                 val goals = s.goalsOf(id)
-                SectionTitle("달성목표 ${goals.size}") { TextButton(onClick = { vm.push(Screen.Goals(id)) }) { Text("목표 관리") } }
+                SectionTitle("달성목표 ${goals.size}") { PillButton(onClick = { vm.push(Screen.Goals(id)) }) { Text("목표 관리") } }
                 if (goals.isEmpty()) Hint("Job을 등록하려면 달성목표가 먼저 필요합니다.")
                 goals.forEach { goal -> key(goal.id) { GoalJobs(vm, goal) } }
             }
@@ -64,18 +64,18 @@ fun ProjectDetailScreen(vm: AppViewModel, id: Long) {
             2 -> {
                 val logs = s.logsOf(id)
                 if (logs.isEmpty()) Hint("연결된 로그가 없습니다.")
-                logs.forEach { l -> LogRow(s, l) { vm.push(Screen.LogDetail(l.id)) } }
+                logs.forEach { l -> LogRow(s, l, vm.today) { vm.push(Screen.LogDetail(l.id)) } }
             }
             else -> LinkSection(vm, p, readOnly)
         }
         val jobs = s.canceledJobsOf(id); val issues = s.canceledIssuesOf(id); val logs = s.canceledLogsOf(id)
         val canceled = jobs.size + issues.size + logs.size
         if (canceled > 0) {
-            TextButton(onClick = { showCanceled = !showCanceled }) { Text("취소한 항목 $canceled") }
+            PillButton(onClick = { showCanceled = !showCanceled }) { Text("취소한 항목 $canceled") }
             if (showCanceled) {
                 jobs.forEach { j -> JobRow(s, j, vm.today) { vm.push(Screen.JobDetail(j.id)) } }
                 issues.forEach { i -> IssueRow(s, i, vm.today) { vm.push(Screen.IssueDetail(i.id)) } }
-                logs.forEach { l -> LogRow(s, l) { vm.push(Screen.LogDetail(l.id)) } }
+                logs.forEach { l -> LogRow(s, l, vm.today) { vm.push(Screen.LogDetail(l.id)) } }
             }
         }
     }
@@ -94,7 +94,7 @@ private fun GoalJobs(vm: AppViewModel, goal: Goal) {
     }
     open.forEach { j -> CompactJobRow(vm, j, null, showConflict = true) }
     if (done.isNotEmpty()) {
-        TextButton(onClick = { showDone = !showDone }) { Text(if (showDone) "완료 ${done.size} 접기" else "완료 ${done.size} 펼치기") }
+        PillButton(onClick = { showDone = !showDone }) { Text(if (showDone) "완료 ${done.size} 접기" else "완료 ${done.size} 펼치기") }
         if (showDone) done.forEach { j -> CompactJobRow(vm, j, null) }
     }
 }
@@ -108,13 +108,13 @@ private fun ProjectStateButton(vm: AppViewModel, p: Project) {
     when {
         p.deletedAt != null -> {}
         p.closedAt != null -> {
-            TextButton(onClick = { asking = true }) { Text("다시 진행") }
+            PillButton(onClick = { asking = true }) { Text("다시 진행") }
             if (asking) ReasonDialog("과제를 다시 진행할까요?", "다시 진행", p.name, true, vm.busy, close) { r ->
                 vm.save<Unit>("과제를 다시 진행합니다.", { close() }) { it.reopenProject(p.id, r) }
             }
         }
         Rules.canDelete(s, p.id) -> {
-            TextButton(onClick = { asking = true }) { Text("삭제", color = MaterialTheme.colorScheme.error) }
+            PillButton(onClick = { asking = true }) { Text("삭제") }
             if (asking) {
                 var reason by rememberSaveable { mutableStateOf("") }
                 Confirm("과제를 삭제할까요?", "삭제", close, enabled = !vm.busy, onConfirm = {
@@ -127,7 +127,7 @@ private fun ProjectStateButton(vm: AppViewModel, p: Project) {
             }
         }
         else -> {
-            TextButton(onClick = { asking = true }) { Text("마치기") }
+            PillButton(onClick = { asking = true }) { Text("마치기") }
             if (asking) {
                 val check = Rules.closeCheck(s, p.id)
                 val stopped = check.kind == CloseKind.STOPPED
@@ -182,17 +182,17 @@ fun GoalsScreen(vm: AppViewModel, projectId: Long) {
     Page {
         Hint(p.name)
         if (p.ended) EndBadge(p, ", 조회만 가능")
-        SectionTitle("달성목표 ${goals.size}") { if (!p.ended) TextButton(onClick = { adding = true }) { Text("목표 추가") } }
+        SectionTitle("달성목표 ${goals.size}") { if (!p.ended) PillButton(onClick = { adding = true }) { Text("목표 추가") } }
         if (goals.isEmpty()) Hint("Job을 등록하려면 달성목표가 먼저 필요합니다.")
         goals.forEach { g ->
             val jobs = s.jobsOf(projectId).count { it.goalId == g.id }
             GoalRow(g, if (jobs == 0) "Job 없음" else "Job $jobs" + if (p.ended) "" else ", 취소하려면 Job을 먼저 취소하세요") {
-                if (!p.ended && jobs == 0) TextButton(onClick = { target = g.id }) { Text("취소", color = MaterialTheme.colorScheme.error) }
+                if (!p.ended && jobs == 0) PillButton(onClick = { target = g.id }) { Text("취소") }
             }
         }
         if (canceled.isNotEmpty()) {
             SectionTitle("취소한 목표 ${canceled.size}")
-            canceled.forEach { g -> GoalRow(g, null) { if (!p.ended) TextButton(onClick = { target = g.id }) { Text("되돌리기") } } }
+            canceled.forEach { g -> GoalRow(g, null) { if (!p.ended) PillButton(onClick = { target = g.id }) { Text("되돌리기") } } }
         }
     }
     s.goal(target)?.let { g ->
@@ -238,7 +238,7 @@ private fun LinkSection(vm: AppViewModel, project: Project, readOnly: Boolean) {
                     Hint("다음에")
                     Text(b.what)
                 }
-                if (!readOnly) TextButton(onClick = { vm.save<Unit>("관계를 해제했습니다.") { it.unlink(l.pred, l.succ) } }, enabled = !vm.busy) { Text("해제") }
+                if (!readOnly) PillButton(onClick = { vm.save<Unit>("관계를 해제했습니다.") { it.unlink(l.pred, l.succ) } }, enabled = !vm.busy) { Text("해제") }
             }
         }
     }
@@ -285,7 +285,7 @@ fun NewProjectScreen(vm: AppViewModel) {
             Text(purpose.trim())
             Text("시작일 $start")
             list.forEachIndexed { i, g -> Text("목표 ${i + 1}. $g") }
-            Text("등록 후에는 수정할 수 없습니다. 달성목표만 추가할 수 있습니다.", color = MaterialTheme.colorScheme.error)
+            WarnText("등록 후에는 수정할 수 없습니다. 달성목표만 추가할 수 있습니다.")
         }
     }
 }
@@ -293,10 +293,6 @@ fun NewProjectScreen(vm: AppViewModel) {
 @Composable
 private fun EndBadge(p: Project, suffix: String = "") {
     val label = if (p.deletedAt != null) "삭제" else p.closedAs?.label.orEmpty()
-    val color = when {
-        p.deletedAt != null -> MaterialTheme.colorScheme.error
-        p.closedAs == CloseKind.DONE -> statusColor(JobStatus.DONE)
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    val color = statusColor(if (p.deletedAt == null && p.closedAs == CloseKind.DONE) JobStatus.DONE else JobStatus.WAITING)
     Badge("$label ${(p.deletedAt ?: p.closedAt)?.formatTime().orEmpty()}$suffix", color)
 }

@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,7 +39,7 @@ fun HomeScreen(vm: AppViewModel) {
                     Text(Bucket.TODAY.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Hint("${vm.today}")
                 }
-                Text("$left", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                CountBadge(left, LocalPalette.current.warn, LocalPalette.current.onWarn, MaterialTheme.typography.headlineMedium)
             }
         }
         SectionTitle("마감 임박")
@@ -66,14 +67,19 @@ private fun CountTile(label: String, count: Int, late: Boolean, modifier: Modifi
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(label, style = MaterialTheme.typography.labelLarge)
-        // 지연이 있을 때만 빨간 뱃지로 채운다.
-        val alert = late && count > 0
-        Text(
-            "$count", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
-            color = if (alert) Color.White else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.background(if (alert) AlertRed else Color.Transparent, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 2.dp),
-        )
+        CountBadge(count, if (late) LocalPalette.current.lateSolid else null, Color.White, MaterialTheme.typography.headlineSmall)
     }
+}
+
+/** 급한 숫자. 남은 것이 있을 때만 [fill] 로 채운다. */
+@Composable
+private fun CountBadge(count: Int, fill: Color?, onFill: Color, style: TextStyle) {
+    val on = fill != null && count > 0
+    Text(
+        "$count", style = style, fontWeight = FontWeight.SemiBold,
+        color = if (on) onFill else MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.background(if (on) fill!! else Color.Transparent, RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 2.dp),
+    )
 }
 
 /** 홈의 숫자를 눌렀을 때 나오는 업무 목록. */
@@ -98,14 +104,13 @@ private fun TaskRow(vm: AppViewModel, t: Task) {
         Kind.ISSUE -> s.job(s.issue(t.id)?.jobId)
         else -> s.log(t.id)?.let { l -> s.job(l.jobId) ?: s.job(s.issue(l.issueId)?.jobId) }
     }
-    val late = !t.done && t.due.isBefore(vm.today)
     Panel({ vm.push(when (t.kind) { Kind.JOB -> Screen.JobDetail(t.id); Kind.ISSUE -> Screen.IssueDetail(t.id); else -> Screen.LogDetail(t.id) }) }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Hint(if (t.kind == Kind.ISSUE && !t.done) "이슈 ${s.issue(t.id)!!.stage.label}" else t.kind.label)
             if (t.done) Badge("완료", statusColor(JobStatus.DONE))
             if (t.missed) Badge("목표 미완료", MaterialTheme.colorScheme.error)
             Spacer(Modifier.weight(1f))
-            Text(if (t.done) "~${t.due}" else dDay(t.due, vm.today), color = if (late) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            if (t.done) Hint("~${t.due}") else DueText(t.due, vm.today)
         }
         Text(t.text, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Hint(listOfNotNull(s.project(job?.projectId)?.name, job?.takeIf { t.kind != Kind.JOB }?.what).joinToString(" > ").ifEmpty { "미연결" })

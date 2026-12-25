@@ -115,6 +115,10 @@ class RulesTest {
         assertEquals("최근에 끝낸 것부터", listOf(6L, 1L), done.map { it.id })
     }
 
+    @Test fun warningCountsDaysPastDue() {
+        assertEquals("기한 7일을 3일 넘김", 3L, Rules.warning(issue(10), today)!!.late)
+    }
+
     @Test fun canceledJobLeavesProgress() {
         val s = snap(listOf(job(1, today, today), job(2, today.minusDays(3)).copy(canceledAt = gone)))
         val p = Rules.progress(s, s.jobsOf(1), today)

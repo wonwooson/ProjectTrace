@@ -1,6 +1,7 @@
 package com.gwaje.app
 
 import android.app.Application
+import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +64,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // 현황 화면의 선택은 다른 화면에 다녀와도 유지한다.
     var statusView by mutableStateOf(StatusView.SUMMARY)
     var statusProject by mutableStateOf<Long?>(null)
+
+    // 화면 표시 설정. 과제 데이터가 아니므로 백업에 넣지 않는다.
+    private val prefs = app.getSharedPreferences("ui", Context.MODE_PRIVATE)
+    var safeColors by mutableStateOf(prefs.getBoolean("safe_colors", false))
+        private set
+    fun chooseSafeColors(on: Boolean) { safeColors = on; prefs.edit().putBoolean("safe_colors", on).apply() }
 
     fun refresh() {
         today = LocalDate.now()

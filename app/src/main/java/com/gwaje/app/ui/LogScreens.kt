@@ -26,14 +26,14 @@ fun LogListScreen(vm: AppViewModel) {
         if (list.isEmpty()) Hint(if (filter == 1) "미연결 로그가 없습니다." else "로그가 없습니다. ＋ 버튼으로 바로 기록하세요.")
         list.take(limit).groupBy { it.date }.forEach { (date, logs) ->
             SectionTitle(if (date == vm.today) "$date 오늘" else date.toString())
-            logs.forEach { l -> LogRow(s, l) { vm.push(Screen.LogDetail(l.id)) } }
+            logs.forEach { l -> LogRow(s, l, vm.today) { vm.push(Screen.LogDetail(l.id)) } }
         }
-        if (list.size > limit) TextButton(onClick = { limit += 100 }) { Text("이전 로그 더 보기") }
+        if (list.size > limit) PillButton(onClick = { limit += 100 }) { Text("이전 로그 더 보기") }
         // 과제에 속하지 않은 로그는 과제 화면에서 찾을 수 없으므로 여기서 보여준다.
         val canceled = s.canceledFreeLogs
         if (canceled.isNotEmpty()) {
-            TextButton(onClick = { showCanceled = !showCanceled }) { Text("취소한 로그 ${canceled.size}") }
-            if (showCanceled) canceled.forEach { l -> LogRow(s, l) { vm.push(Screen.LogDetail(l.id)) } }
+            PillButton(onClick = { showCanceled = !showCanceled }) { Text("취소한 로그 ${canceled.size}") }
+            if (showCanceled) canceled.forEach { l -> LogRow(s, l, vm.today) { vm.push(Screen.LogDetail(l.id)) } }
         }
     }
 }
@@ -81,7 +81,7 @@ fun NewLogScreen(vm: AppViewModel, init: Screen.NewLog) {
             if (hasDue) DateField("기한", due) { due = it }
         }
         SectionTitle("연결 (나중에 해도 됩니다)") {
-            if (projectId != null) TextButton(onClick = { projectId = null; jobId = null; issueId = null; complete = false }) { Text("연결 안 함") }
+            if (projectId != null) PillButton(onClick = { projectId = null; jobId = null; issueId = null; complete = false }) { Text("연결 안 함") }
         }
         // 연결을 비우면 선택 단계도 처음부터 다시 시작한다.
         key(projectId == null) {
@@ -126,10 +126,10 @@ fun LogDetailScreen(vm: AppViewModel, id: Long) {
         Text(log.text, style = MaterialTheme.typography.bodyLarge)
         if (log.due != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("기한 ${log.due}")
-            Hint(log.doneAt?.let { "${it.formatTime()} 완료" } ?: if (log.canceled) "" else dDay(log.due, vm.today))
+            log.doneAt?.let { Hint("${it.formatTime()} 완료") } ?: if (!log.canceled) DueText(log.due, vm.today) else Unit
             Spacer(Modifier.weight(1f))
-            if (!readOnly && !log.done) TextButton(onClick = { changing = true }) { Text("기한 변경") }
-        } else if (!readOnly && !completedBy) TextButton(onClick = { changing = true }) { Text("기한 넣기") }
+            if (!readOnly && !log.done) PillButton(onClick = { changing = true }) { Text("기한 변경") }
+        } else if (!readOnly && !completedBy) PillButton(onClick = { changing = true }) { Text("기한 넣기") }
         if (log.due != null && !log.done && !readOnly) {
             Button(onClick = { vm.save<Unit>("완료했습니다.") { it.completeLog(id) } }, enabled = !vm.busy, shape = RoundedCornerShape(8.dp)) { Text("완료") }
             TargetButton(vm, Kind.LOG, id)
@@ -138,8 +138,8 @@ fun LogDetailScreen(vm: AppViewModel, id: Long) {
         Text(linkText(s, log) ?: "연결되지 않았습니다.")
         if (completedBy) Hint("이 로그로 Job을 완료했기 때문에 연결을 바꿀 수 없습니다.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            log.jobId?.let { j -> TextButton(onClick = { vm.push(Screen.JobDetail(j)) }) { Text("Job 열기") } }
-            log.issueId?.let { i -> TextButton(onClick = { vm.push(Screen.IssueDetail(i)) }) { Text("이슈 열기") } }
+            log.jobId?.let { j -> PillButton(onClick = { vm.push(Screen.JobDetail(j)) }) { Text("Job 열기") } }
+            log.issueId?.let { i -> PillButton(onClick = { vm.push(Screen.IssueDetail(i)) }) { Text("이슈 열기") } }
         }
         if (!readOnly && !completedBy) {
             if (!linking) OutlinedButton(onClick = { linking = true }, shape = RoundedCornerShape(8.dp)) { Text(if (log.linked) "연결 바꾸기" else "Job 또는 이슈에 연결") }
@@ -156,7 +156,7 @@ fun LogDetailScreen(vm: AppViewModel, id: Long) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!parentLocked && !completedBy) {
-                if (log.done && !log.canceled) TextButton(onClick = { undoing = true }) { Text("완료 되돌리기", color = MaterialTheme.colorScheme.error) }
+                if (log.done && !log.canceled) PillButton(onClick = { undoing = true }) { Text("완료 되돌리기") }
                 else CancelButton(vm, Kind.LOG, id, log.canceled)
             }
         }

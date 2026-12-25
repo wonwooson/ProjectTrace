@@ -28,13 +28,13 @@ fun JobDetailScreen(vm: AppViewModel, id: Long) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (job.canceled) CanceledBadge() else StatusBadge(Rules.status(s, job, vm.today))
             Text("기한 ${job.due}")
-            if (!job.done && !job.canceled) Hint(dDay(job.due, vm.today))
+            if (!job.done && !job.canceled) DueText(job.due, vm.today)
             Spacer(Modifier.weight(1f))
-            if (!job.done && !readOnly) TextButton(onClick = { changing = true }) { Text("기한 변경") }
+            if (!job.done && !readOnly) PillButton(onClick = { changing = true }) { Text("기한 변경") }
         }
         LockHint(s, job, self = true)
         if (job.done) Hint("${job.completedAt?.formatTime().orEmpty()} 완료")
-        if (!job.canceled && Rules.dueConflict(s, job)) Text("이전 Job의 기한이 이 Job보다 늦습니다.", color = MaterialTheme.colorScheme.error)
+        if (!job.canceled && Rules.dueConflict(s, job)) WarnText("이전 Job의 기한이 이 Job보다 늦습니다")
 
         if (!readOnly) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -54,16 +54,16 @@ fun JobDetailScreen(vm: AppViewModel, id: Long) {
         succs.forEach { j -> JobRow(s, j, vm.today) { vm.push(Screen.JobDetail(j.id)) } }
 
         val issues = s.issuesOfJob(id)
-        SectionTitle("이슈 ${issues.size}") { if (!readOnly) TextButton(onClick = { vm.push(Screen.NewIssue(project.id, id)) }) { Text("이슈 등록") } }
+        SectionTitle("이슈 ${issues.size}") { if (!readOnly) PillButton(onClick = { vm.push(Screen.NewIssue(project.id, id)) }) { Text("이슈 등록") } }
         issues.asReversed().forEach { i -> IssueRow(s, i, vm.today) { vm.push(Screen.IssueDetail(i.id)) } }
 
         val logs = s.logs.filter { it.jobId == id && !it.canceled }
         SectionTitle("로그 ${logs.size}")
-        logs.forEach { l -> LogRow(s, l) { vm.push(Screen.LogDetail(l.id)) } }
+        logs.forEach { l -> LogRow(s, l, vm.today) { vm.push(Screen.LogDetail(l.id)) } }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // 과제나 달성목표 때문에 잠겼으면 여기서 바꿀 수 있는 것이 없다.
             if (!s.isReadOnly(project.id) && s.goal(job.goalId)?.canceled != true) {
-                if (job.done) TextButton(onClick = { undoing = true }) { Text("완료 되돌리기", color = MaterialTheme.colorScheme.error) }
+                if (job.done) PillButton(onClick = { undoing = true }) { Text("완료 되돌리기") }
                 else CancelButton(vm, Kind.JOB, id, job.canceled, listOfNotNull(
                     "목록과 계산에서 빠지고 기록은 남습니다. 나중에 되돌릴 수 있습니다.",
                     "이 Job의 이슈 ${issues.size}개도 목록과 경고에서 빠집니다.".takeIf { issues.isNotEmpty() },
@@ -121,7 +121,7 @@ fun NewJobScreen(vm: AppViewModel, initialProject: Long?) {
                     (if (together.isEmpty()) "" else " ${jobNames(together)}도 같은 때에 시작할 수 있습니다.") +
                     " 나중에 과제의 선후 관계에서 바꿀 수 있습니다."
             )
-            preds.filter { !it.done && it.due.isAfter(due) }.forEach { Text("'${it.what.brief()}'의 기한(${it.due})이 이 Job보다 늦습니다.", color = MaterialTheme.colorScheme.error) }
+            preds.filter { !it.done && it.due.isAfter(due) }.forEach { WarnText("'${it.what.brief()}'의 기한(${it.due})이 이 Job보다 늦습니다") }
         }
         Hint("등록 후 내용은 고칠 수 없고, 기한은 사유를 남기고 바꿀 수 있습니다.")
         SaveButton("Job 등록", goal != null && what.isNotBlank() && !vm.busy) {

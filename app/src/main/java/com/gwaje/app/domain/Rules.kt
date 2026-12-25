@@ -13,8 +13,9 @@ data class Progress(val total: Int, val done: Int, val late: Int, val active: In
     val fraction get() = if (total == 0) 0f else done.toFloat() / total
 }
 
-enum class WarningType(val label: String) { ACTION("조치 미완료"), CHECK("확인 미완료") }
-data class IssueWarning(val issue: Issue, val type: WarningType, val days: Long)
+enum class WarningType(val label: String) { ACTION("조치 지연"), CHECK("확인 지연") }
+/** [days] 는 등록이나 조치부터 지난 날, [late] 는 기한을 넘긴 날. */
+data class IssueWarning(val issue: Issue, val type: WarningType, val days: Long, val late: Long)
 
 /** 현황 요약의 한 줄. [weekDue] 는 오늘부터 7일째까지가 기한인 남은 Job 의 수. */
 data class ProjectBrief(val progress: Progress, val weekDue: Int, val openIssues: Int, val lateIssues: Int)
@@ -70,7 +71,7 @@ object Rules {
             IssueStage.CLOSED -> return null
         }
         val days = ChronoUnit.DAYS.between(from.toLocalDate(), today)
-        return if (today.isAfter(issue.due)) IssueWarning(issue, type, days) else null
+        return if (today.isAfter(issue.due)) IssueWarning(issue, type, days, ChronoUnit.DAYS.between(issue.due, today)) else null
     }
 
     fun warnings(s: Snapshot, today: LocalDate): List<IssueWarning> =

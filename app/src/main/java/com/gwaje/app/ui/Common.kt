@@ -40,6 +40,32 @@ fun dDay(due: LocalDate, today: LocalDate): String {
     return when { d == 0L -> "오늘"; d > 0 -> "D-$d"; else -> "${-d}일 지남" }
 }
 
+/** 남은 날. 지났으면 빨강, 오늘이면 노랑으로 어느 화면에서나 똑같이 보여준다. */
+@Composable
+fun DueText(due: LocalDate, today: LocalDate) {
+    val text = dDay(due, today)
+    when {
+        due.isBefore(today) -> Text(text, style = MaterialTheme.typography.bodyMedium, color = LocalPalette.current.late)
+        due == today -> WarnText(text)
+        else -> Hint(text)
+    }
+}
+
+/** 오늘 마감과 주의. 노란 바탕에 검은 글자. */
+@Composable
+fun WarnText(text: String) {
+    val p = LocalPalette.current
+    Text(text, color = p.onWarn, style = MaterialTheme.typography.labelLarge,
+        modifier = Modifier.background(p.warn, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
+}
+
+/** 글자만 있는 버튼. 색 대신 옅은 바탕으로 누를 수 있음을 나타낸다. */
+@Composable
+fun PillButton(onClick: () -> Unit, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
+    TextButton(onClick = onClick, enabled = enabled, content = content, contentPadding = PaddingValues(horizontal = 14.dp),
+        colors = ButtonDefaults.textButtonColors(containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)))
+}
+
 /** 문장 안에 여러 이름을 넣을 때 쓰는 짧은 이름. */
 fun String.brief(max: Int = 16): String = lineSequence().first().let { if (it.length > max) it.take(max) + "…" else it }
 
@@ -166,12 +192,12 @@ fun DateField(label: String, date: LocalDate, onPick: (LocalDate) -> Unit) {
         DatePickerDialog(
             onDismissRequest = { open = false },
             confirmButton = {
-                TextButton(onClick = {
+                PillButton(onClick = {
                     state.selectedDateMillis?.let { onPick(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
                     open = false
                 }) { Text("확인") }
             },
-            dismissButton = { TextButton(onClick = { open = false }) { Text("취소") } },
+            dismissButton = { PillButton(onClick = { open = false }) { Text("취소") } },
         ) { DatePicker(state = state) }
     }
 }
@@ -200,9 +226,9 @@ fun Confirm(title: String, confirm: String, onDismiss: () -> Unit, onConfirm: ()
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp), content = body) },
-        confirmButton = { TextButton(onClick = onConfirm, enabled = enabled) { Text(confirm) } },
+        confirmButton = { PillButton(onClick = onConfirm, enabled = enabled) { Text(confirm) } },
         // '등록 취소'와 헷갈리지 않게 창을 닫는 버튼은 '닫기'로 쓴다.
-        dismissButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
+        dismissButton = { PillButton(onClick = onDismiss) { Text("닫기") } },
     )
 }
 
@@ -224,7 +250,7 @@ fun ReasonDialog(
 fun CancelButton(vm: AppViewModel, kind: Kind, id: Long, canceled: Boolean, note: String = "") {
     var asking by rememberSaveable { mutableStateOf(false) }
     val label = if (canceled) "취소 되돌리기" else "등록 취소"
-    TextButton(onClick = { asking = true }) { Text(label, color = MaterialTheme.colorScheme.error) }
+    PillButton(onClick = { asking = true }) { Text(label) }
     if (asking) CancelDialog(vm, kind, id, canceled, note) { asking = false }
 }
 
@@ -284,7 +310,7 @@ fun TargetButton(vm: AppViewModel, kind: Kind, id: Long) {
 }
 
 @Composable
-fun CanceledBadge() = Badge("취소됨", MaterialTheme.colorScheme.onSurfaceVariant)
+fun CanceledBadge() = Badge("취소됨", LocalPalette.current.wait)
 
 /** 완료한 비율만 채운다. 진행, 지연, 대기는 글자로 보여준다. */
 @Composable
@@ -300,11 +326,12 @@ fun JobRow(s: Snapshot, job: Job, today: LocalDate, showProject: Boolean = false
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (job.canceled) CanceledBadge() else StatusBadge(Rules.status(s, job, today))
             Spacer(Modifier.weight(1f))
-            Hint(if (job.done || job.canceled) "~${job.due}" else "~${job.due}  ${dDay(job.due, today)}")
+            Hint("~${job.due}")
+            if (!job.done && !job.canceled) DueText(job.due, today)
         }
         Text(job.what, style = MaterialTheme.typography.bodyLarge)
         if (showProject) s.project(job.projectId)?.let { Hint(it.name) }
-        if (!job.canceled && Rules.dueConflict(s, job)) Text("이전 Job의 기한이 이 Job보다 늦습니다", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        if (!job.canceled && Rules.dueConflict(s, job)) WarnText("이전 Job의 기한이 이 Job보다 늦습니다")
     }
 }
 
@@ -313,8 +340,11 @@ fun IssueRow(s: Snapshot, issue: Issue, today: LocalDate, onClick: () -> Unit) {
     val w = Rules.warning(issue, today)
     Panel(onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (issue.canceled) CanceledBadge() else Badge(issue.stage.label, statusColor(if (issue.stage == IssueStage.CLOSED) JobStatus.DONE else JobStatus.ACTIVE))
-            if (w != null && !s.locked(issue)) Badge("경고 ${w.type.label} ${w.days}일째", MaterialTheme.colorScheme.error)
+            when {
+                issue.canceled -> CanceledBadge()
+                w != null && !s.locked(issue) -> Badge("${w.type.label} ${w.late}일", LocalPalette.current.late)
+                else -> Badge(issue.stage.label, statusColor(if (issue.stage == IssueStage.CLOSED) JobStatus.DONE else JobStatus.ACTIVE))
+            }
         }
         Text(issue.problem, style = MaterialTheme.typography.bodyLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
         s.job(issue.jobId)?.let { j -> Hint("${s.project(j.projectId)?.name.orEmpty()} > ${j.what}") }
@@ -322,15 +352,15 @@ fun IssueRow(s: Snapshot, issue: Issue, today: LocalDate, onClick: () -> Unit) {
 }
 
 @Composable
-fun LogRow(s: Snapshot, log: LogEntry, onClick: () -> Unit) {
+fun LogRow(s: Snapshot, log: LogEntry, today: LocalDate, onClick: () -> Unit) {
     Panel(onClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (log.canceled) CanceledBadge()
-            if (!log.linked) Badge("미연결", MaterialTheme.colorScheme.secondary)
+            if (!log.linked) Badge("미연결", LocalPalette.current.wait)
             if (s.job(log.jobId)?.completedLogId == log.id) Badge("Job 완료", statusColor(JobStatus.DONE))
             if (log.due != null && !log.canceled) Badge(if (log.done) "완료" else "할 일", statusColor(if (log.done) JobStatus.DONE else JobStatus.ACTIVE))
             Spacer(Modifier.weight(1f))
-            Hint(log.due?.let { "~$it" } ?: log.date.toString())
+            if (log.due != null && !log.done && !s.locked(log)) DueText(log.due, today) else Hint(log.due?.let { "~$it" } ?: log.date.toString())
         }
         Text(log.text, style = MaterialTheme.typography.bodyLarge, maxLines = 4, overflow = TextOverflow.Ellipsis)
         linkText(s, log)?.let { Hint(it) }
