@@ -5,8 +5,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -18,10 +22,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.gwaje.app.AppViewModel
 import com.gwaje.app.GoalView
@@ -30,25 +37,36 @@ import com.gwaje.app.domain.*
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
-/** 목표 하나의 화면. 네 가지 보기 모두 이 목표의 Job 만 보여준다. 과제명은 제목 줄에 있다. */
 @Composable
-fun GoalDetailScreen(vm: AppViewModel, id: Long) {
+fun GoalDetailScreen(vm: AppViewModel, id: Long) = vm.data.goal(id)?.let { WorkScreen(vm, it, null, null) } ?: Unit
+
+/** 하위가 있는 Job 의 화면. 목표 화면과 같은 모양으로 그 안의 Job 만 보여준다. */
+@Composable
+fun GroupScreen(vm: AppViewModel, job: Job, view: GoalView?) = vm.data.goal(job.goalId)?.let { WorkScreen(vm, it, job, view) } ?: Unit
+
+/** 목표나 상위 Job 하나의 화면. 네 가지 보기 모두 그 안의 Job 만 보여준다. 어디에 속하는지는 제목 줄에 있다. */
+@Composable
+private fun WorkScreen(vm: AppViewModel, goal: Goal, parent: Job?, start: GoalView?) {
     val s = vm.data
-    val goal = s.goal(id) ?: return
-    val jobs = s.jobsOfGoal(id)
+    val jobs = if (parent == null) s.jobsOfGoal(goal.id) else s.descendantsOf(parent.id)
     val b = Rules.brief(s, jobs, vm.today)
     val p = b.progress
-    var view by rememberSaveable { mutableStateOf(GoalView.SUMMARY) }
+    var view by rememberSaveable { mutableStateOf(start ?: GoalView.SUMMARY) }
     var whole by rememberSaveable { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
         // 어느 목표를 보고 있는지 알 수 있게 이 부분은 스크롤하지 않는다.
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // 아주 긴 목표가 화면을 채우지 않게 하고, 누르면 전체를 보여준다.
-            Text(goal.text, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
+            Text(parent?.what ?: goal.text, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
                 maxLines = if (whole) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().clickable { whole = !whole })
             if (goal.canceled) CanceledBadge()
             if (s.isReadOnly(goal.projectId)) Hint("끝난 과제라 조회만 할 수 있습니다.")
+            if (parent != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatusBadge(Rules.status(s, parent, vm.today))
+                Text("기한 ${parent.due}")
+                if (!parent.done) DueText(parent.due, vm.today)
+            }
             ProgressLine(p)
             Row(Modifier.horizontalScroll(rememberScrollState())) {
                 Choice(GoalView.entries.map { it.label }, view.ordinal) { view = GoalView.entries[it] }
@@ -59,12 +77,12 @@ fun GoalDetailScreen(vm: AppViewModel, id: Long) {
             Page {
                 if (jobs.isEmpty()) Hint(if (goal.canceled || s.isReadOnly(goal.projectId)) "등록된 Job이 없습니다." else "＋ 버튼으로 Job을 등록하세요.")
                 else when (view) {
-                    GoalView.SUMMARY -> GoalSummary(vm, jobs, b)
+                    GoalView.SUMMARY -> GoalSummary(vm, jobs, b, parent)
                     GoalView.TIMELINE -> TimelineView(vm, jobs)
-                    GoalView.FLOW -> FlowView(vm, jobs)
-                    GoalView.BOARD -> BoardView(vm, jobs)
+                    GoalView.FLOW -> FlowView(vm, s.levelOf(goal.id, parent?.id))
+                    GoalView.BOARD -> BoardView(vm, jobs, parent)
                 }
-                if (view == GoalView.SUMMARY) CanceledItems(vm, id)
+                if (view == GoalView.SUMMARY) { if (parent == null) CanceledItems(vm, goal.id) else JobSections(vm, parent) }
             }
         }
     }
@@ -88,15 +106,16 @@ fun ProgressLine(p: Progress, height: Int = 10) {
 // ---------- 1. 요약 ----------
 /** 급한 것의 수와 Job 목록. 할 일이 먼저 보이고, 끝난 Job 은 접어 둔다. */
 @Composable
-private fun GoalSummary(vm: AppViewModel, jobs: List<Job>, b: Brief) {
+private fun GoalSummary(vm: AppViewModel, all: List<Job>, b: Brief, scope: Job?) {
+    val jobs = all.filter { !vm.data.isGroup(it.id) }
     var showDone by rememberSaveable { mutableStateOf(false) }
     val (open, done) = Rules.workOrder(vm.data, jobs, vm.today)
     Hint("진행 ${b.progress.active}, 대기 ${b.progress.waiting}")
     BriefCounts(b)
-    open.forEach { j -> CompactJobRow(vm, j, showConflict = true) }
+    open.forEach { j -> CompactJobRow(vm, j, scope, showConflict = true) }
     if (done.isNotEmpty()) {
         PillButton(onClick = { showDone = !showDone }) { Text(if (showDone) "완료 ${done.size} 접기" else "완료 ${done.size} 펼치기") }
-        if (showDone) done.forEach { j -> CompactJobRow(vm, j) }
+        if (showDone) done.forEach { j -> CompactJobRow(vm, j, scope) }
     }
 }
 
@@ -129,7 +148,7 @@ private fun TimelineView(vm: AppViewModel, jobs: List<Job>) {
     }
     Timeline(vm, jobs, scale)
     OutsideHints(vm, jobs)
-    Hint("막대의 시작은 계산한 값입니다. 이전 Job이 있으면 그 다음 날, 없으면 과제 시작일과 등록일 중 늦은 날입니다. 막대 옆 날짜는 기한이고, 끝난 Job은 완료일입니다. 세로선은 오늘입니다.")
+    Hint("막대의 시작은 계산한 값입니다. 이전 Job이 있으면 그 다음 날, 없으면 과제 시작일과 등록일 중 늦은 날입니다. 막대 옆 날짜는 기한이고, 끝난 Job은 완료일입니다. 굵은 이름은 하위 Job이 있는 Job이고, 가는 막대는 하위 전체의 기간입니다. 세로선은 오늘입니다.")
 }
 
 @Composable
@@ -159,11 +178,13 @@ private fun Timeline(vm: AppViewModel, jobs: List<Job>, scale: Int) {
     }
 
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.width(116.dp).padding(start = 10.dp)) {
+        Column(Modifier.width(if (bars.any { it.depth > 0 }) 136.dp else 116.dp).padding(start = 10.dp)) {
             Spacer(Modifier.height(HEAD))
             bars.forEach { b ->
                 Column(Modifier.height(ROW).fillMaxWidth().clickable { vm.push(Screen.JobDetail(b.job.id)) }, verticalArrangement = Arrangement.Center) {
-                    Text(b.job.what, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                    // 깊이 나눠도 이름을 읽을 수 있게 들여쓰기는 세 단계까지만 한다.
+                    Text(b.job.what, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+                        fontWeight = if (s.isGroup(b.job.id)) FontWeight.Bold else null, modifier = Modifier.padding(start = 10.dp * minOf(b.depth, 3)))
                 }
             }
         }
@@ -193,8 +214,9 @@ private fun Timeline(vm: AppViewModel, jobs: List<Job>, scale: Int) {
                 }
                 bars.forEachIndexed { i, b ->
                     val color = statusColor(b.status)
+                    val group = s.isGroup(b.job.id)
                     val width = maxOf(dayW * (ChronoUnit.DAYS.between(b.start, b.end).toInt() + 1), 6.dp)
-                    val base = Modifier.offset(x = x(b.start), y = HEAD + ROW * i + 13.dp).width(width).height(22.dp).clip(RoundedCornerShape(5.dp))
+                    val base = Modifier.offset(x = x(b.start), y = HEAD + ROW * i + if (group) 19.dp else 13.dp).width(width).height(if (group) 10.dp else 22.dp).clip(RoundedCornerShape(5.dp))
                     // 대기는 테두리, 나머지는 채움으로 색 외에도 구분된다.
                     Box((if (b.status == JobStatus.WAITING) base.background(color.copy(alpha = 0.15f)).border(1.5.dp, color, RoundedCornerShape(5.dp)) else base.background(color))
                         .clickable { vm.push(Screen.JobDetail(b.job.id)) })
@@ -212,7 +234,7 @@ private fun Timeline(vm: AppViewModel, jobs: List<Job>, scale: Int) {
 
 // ---------- 3. 흐름도 ----------
 /** 관계 편집에서 카드 하나의 모양. [tag] 는 기한 자리에 적는 말이다. */
-private data class LinkLook(val tag: String?, val strong: Boolean = false, val enabled: Boolean = true)
+private data class LinkLook(val tag: String?, val strong: Boolean = false, val faint: Boolean = false)
 
 @Composable
 private fun FlowView(vm: AppViewModel, all: List<Job>) {
@@ -221,16 +243,26 @@ private fun FlowView(vm: AppViewModel, all: List<Job>) {
     var editing by rememberSaveable { mutableStateOf(false) }
     var first by rememberSaveable { mutableStateOf<Long?>(null) }
     val pred = all.firstOrNull { it.id == first }
-    val stop = { editing = false; first = null }
+    var menu by rememberSaveable { mutableStateOf<Long?>(null) }
+    // 편집을 누르지 않고 길게 눌러 시작했으면, 연결을 마칠 때 편집도 끝낸다.
+    var quick by rememberSaveable { mutableStateOf(false) }
+    // 누른 자리에 겹친 연결. 해제하면 목록에서 빠진다.
+    var picked by remember { mutableStateOf<List<JobLink>>(emptyList()) }
+    val shown = picked.filter { it in s.links }
+    val stop = { editing = false; first = null; quick = false; picked = emptyList() }
+    val finish = { if (quick) stop() else first = null }
+    val editable = all.none { s.locked(it) }
+    fun hold(j: Job) { if (!editing) { editing = true; quick = true }; first = j.id; picked = emptyList() }
+    fun open(j: Job) = vm.push(Screen.JobDetail(j.id, GoalView.FLOW))
     BackHandler(enabled = editing) { stop() }
 
-    if (all.size >= 2 && all.none { s.locked(it) }) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (editable) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Hint(when {
-            !editing -> "Job을 누르면 열립니다."
-            pred == null -> "먼저 할 Job을 누르세요."
-            else -> "'${pred.what.brief()}' 다음에 할 Job을 누르세요. '연결됨'을 누르면 해제하고, '먼저'를 누르면 다시 고릅니다."
+            !editing -> "Job을 누르면 열리고, 길게 누르면 연결을 시작합니다."
+            pred == null -> "Job을 누르면 편집 메뉴, 길게 누르면 연결, 연결선을 누르면 해제입니다."
+            else -> "'${pred.what.brief()}' 다음에 할 Job을 누르세요. '연결됨'은 누르면 해제됩니다. 빈 곳이나 '먼저'를 누르면 마칩니다."
         }, Modifier.weight(1f))
-        PillButton(onClick = { if (editing) stop() else editing = true }) { Text(if (editing) "편집 끝" else "관계 편집") }
+        PillButton(onClick = { if (editing) stop() else editing = true }) { Text(if (editing) "편집 끝" else "편집") }
     }
 
     fun look(j: Job): LinkLook? = if (!editing) null else when (pred?.let { Rules.linkTap(s.links, it.id, j.id) }) {
@@ -238,47 +270,72 @@ private fun FlowView(vm: AppViewModel, all: List<Job>) {
         LinkTap.SELF -> LinkLook("먼저", strong = true)
         LinkTap.LINK -> LinkLook(null)
         LinkTap.UNLINK -> LinkLook("연결됨", strong = true)
-        LinkTap.BLOCKED -> LinkLook("연결 불가", enabled = false)
+        LinkTap.BLOCKED -> LinkLook("연결 불가", faint = true)
     }
     fun tap(j: Job) {
-        if (!editing) { vm.push(Screen.JobDetail(j.id)); return }
-        val a = pred ?: run { first = j.id; return }
+        if (!editing) { open(j); return }
+        picked = emptyList()
+        val a = pred ?: run { menu = j.id; return }
         when (Rules.linkTap(s.links, a.id, j.id)) {
-            LinkTap.SELF -> first = null
+            LinkTap.SELF -> finish()
             // 병행 Job 을 이어서 연결할 수 있게 먼저 할 Job 은 그대로 둔다.
             LinkTap.LINK -> vm.save<Unit>("연결했습니다.") { it.link(a.id, j.id) }
             LinkTap.UNLINK -> vm.save<Unit>("연결을 해제했습니다.") { it.unlink(a.id, j.id) }
-            LinkTap.BLOCKED -> {}
+            LinkTap.BLOCKED -> vm.message = "순서가 서로 맞물려 연결할 수 없습니다."
         }
     }
 
     if (jobs.isNotEmpty()) {
-        FlowChart(vm, jobs, ::look, ::tap)
+        FlowChart(vm, jobs, shown, ::look, ::tap, if (editable) ::hold else null, if (!editing) null else { lines ->
+            // 선을 누르면 그 연결을 고르고, 빈 곳을 누르면 하던 연결을 마친다.
+            if (lines.isEmpty() && first != null) finish() else first = null
+            picked = lines
+        })
+        if (shown.isNotEmpty()) LinkPanel(vm, shown)
         OutsideHints(vm, jobs)
     }
     if (free.isNotEmpty()) {
-        Hint("이 목표 안에 선후 관계가 없는 Job ${free.size}")
+        Hint("선후 관계가 없는 Job ${free.size}")
         val list = free.sortedWith(compareBy({ it.done }, { it.due }))
         if (editing) list.chunked(2).forEach { two ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                two.forEach { j -> JobNode(vm, j, look(j), Modifier.weight(1f).height(76.dp)) { tap(j) } }
+                two.forEach { j -> JobNode(vm, j, look(j), Modifier.weight(1f).height(76.dp), { hold(j) }) { tap(j) } }
                 if (two.size == 1) Spacer(Modifier.weight(1f))
             }
-        } else list.forEach { j -> CompactJobRow(vm, j) }
+        } else list.forEach { j -> CompactJobRow(vm, j, s.job(j.parentId), view = GoalView.FLOW, onLongClick = if (editable) ({ hold(j) }) else null) }
+    }
+    all.firstOrNull { it.id == menu }?.let { j -> JobEditSheet(vm, j, onLink = { first = j.id }) { menu = null } }
+}
+
+/** 고른 연결선과 해제 버튼. 선이 겹친 곳을 눌렀으면 여러 개가 나온다. */
+@Composable
+private fun LinkPanel(vm: AppViewModel, links: List<JobLink>) {
+    val s = vm.data
+    val view = remember { BringIntoViewRequester() }
+    LaunchedEffect(links) { view.bringIntoView() }
+    Column(Modifier.bringIntoViewRequester(view), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        links.forEach { l ->
+            Panel {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("'${s.job(l.pred)?.what.orEmpty().brief()}' → '${s.job(l.succ)?.what.orEmpty().brief()}'", modifier = Modifier.weight(1f))
+                    PillButton(onClick = { vm.save<Unit>("연결을 해제했습니다.") { it.unlink(l.pred, l.succ) } }, enabled = !vm.busy) { Text("연결 해제") }
+                }
+            }
+        }
     }
 }
 
 /** 흐름도의 Job 카드 하나. */
 @Composable
-private fun JobNode(vm: AppViewModel, j: Job, look: LinkLook?, modifier: Modifier, onClick: () -> Unit) {
+private fun JobNode(vm: AppViewModel, j: Job, look: LinkLook?, modifier: Modifier, onHold: (() -> Unit)?, onClick: () -> Unit) {
     val st = Rules.status(vm.data, j, vm.today)
     val shape = RoundedCornerShape(10.dp)
     val on = look?.strong == true
     Column(
-        modifier.alpha(if (look?.enabled == false) 0.4f else 1f).clip(shape)
+        modifier.alpha(if (look?.faint == true) 0.4f else 1f).clip(shape)
             .background(if (on) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerLowest)
             .border(if (on) 3.dp else 1.5.dp, if (on) MaterialTheme.colorScheme.onSurface else statusColor(st), shape)
-            .clickable(enabled = look?.enabled != false, onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
+            .combinedClickable(onClick = onClick, onLongClickLabel = "연결 시작", onLongClick = onHold).padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(st.label, color = statusColor(st), style = MaterialTheme.typography.labelMedium, softWrap = false)
@@ -286,12 +343,18 @@ private fun JobNode(vm: AppViewModel, j: Job, look: LinkLook?, modifier: Modifie
             if (look?.tag != null) Text(look.tag, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, softWrap = false)
             else if (!j.done) Hint("${j.due.monthValue}/${j.due.dayOfMonth}")
         }
-        Text(j.what, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+        val below = belowText(vm.data, j)
+        Text(j.what, maxLines = if (below == null) 2 else 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+        if (below != null) Text(below, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, softWrap = false)
     }
 }
 
+/** 카드가 아닌 곳을 누르면 [onLines] 에 그 자리의 연결선을 넘긴다. 없으면 빈 목록이다. */
 @Composable
-private fun FlowChart(vm: AppViewModel, jobs: List<Job>, look: (Job) -> LinkLook?, onTap: (Job) -> Unit) {
+private fun FlowChart(
+    vm: AppViewModel, jobs: List<Job>, picked: List<JobLink>, look: (Job) -> LinkLook?,
+    onTap: (Job) -> Unit, onHold: ((Job) -> Unit)?, onLines: ((List<JobLink>) -> Unit)?,
+) {
     val s = vm.data
     val layers = Rules.layers(jobs, s.links)
     val cellW = 148.dp; val cellH = 76.dp; val gapX = 36.dp; val gapY = 12.dp; val head = 26.dp
@@ -304,36 +367,57 @@ private fun FlowChart(vm: AppViewModel, jobs: List<Job>, look: (Job) -> LinkLook
     val laneGap = 8.dp
     fun laneY(l: JobLink) = head + (cellH + gapY) * detours.getValue(l) + laneGap * lanes.getValue(l)
     val line = MaterialTheme.colorScheme.outline
+    val strong = MaterialTheme.colorScheme.onSurface
+    val drawn = s.links.filter { it.pred in pos && it.succ in pos }
+
+    fun Density.end(l: JobLink): Offset {
+        val b = pos.getValue(l.succ)
+        return Offset(((cellW + gapX) * b.first).toPx(), (head + (cellH + gapY) * b.second + cellH / 2).toPx())
+    }
+    fun Density.path(l: JobLink) = Path().apply {
+        val a = pos.getValue(l.pred)
+        val x1 = ((cellW + gapX) * a.first + cellW).toPx()
+        val y1 = (head + (cellH + gapY) * a.second + cellH / 2).toPx()
+        val (x2, y2) = end(l)
+        val bend = gapX.toPx() / 2
+        moveTo(x1, y1)
+        if (l in detours) {
+            val y = laneY(l).toPx()
+            cubicTo(x1 + bend, y1, x1 + bend, y, x1 + 2 * bend, y)
+            lineTo(x2 - 2 * bend, y)
+            cubicTo(x2 - bend, y, x2 - bend, y2, x2, y2)
+        } else cubicTo(x1 + bend, y1, x2 - bend, y2, x2, y2)
+    }
+    /** 손끝이 닿는 범위의 선. 가장 가까운 선과 거의 같은 거리에 있는 선도 함께 고른다. */
+    fun Density.linesAt(p: Offset): List<JobLink> {
+        val near = drawn.map { l ->
+            val m = PathMeasure().apply { setPath(path(l), false) }
+            val step = 4.dp.toPx()
+            l to (0..(m.length / step).toInt()).minOf { (m.getPosition(it * step) - p).getDistance() }
+        }.filter { it.second <= 18.dp.toPx() }
+        val best = near.minOfOrNull { it.second } ?: return emptyList()
+        return near.filter { it.second <= best + 5.dp.toPx() }.sortedBy { it.second }.map { it.first }
+    }
+    val hit by rememberUpdatedState<(Density, Offset) -> Unit> { d, p -> onLines?.invoke(d.linesAt(p)) }
 
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainer).horizontalScroll(rememberScrollState()).padding(12.dp)) {
         Box(Modifier.width(cellW * layers.size + gapX * (layers.size - 1)).height(maxOf(head + cellH * rows + gapY * (rows - 1), (detours.keys.maxOfOrNull { laneY(it) } ?: 0.dp) + 2.dp))) {
-            Canvas(Modifier.fillMaxSize()) {
-                s.links.forEach { l ->
-                    val a = pos[l.pred] ?: return@forEach
-                    val b = pos[l.succ] ?: return@forEach
-                    val x1 = ((cellW + gapX) * a.first + cellW).toPx()
-                    val y1 = (head + (cellH + gapY) * a.second + cellH / 2).toPx()
-                    val x2 = ((cellW + gapX) * b.first).toPx()
-                    val y2 = (head + (cellH + gapY) * b.second + cellH / 2).toPx()
-                    val bend = gapX.toPx() / 2
-                    drawPath(Path().apply {
-                        moveTo(x1, y1)
-                        if (l in detours) {
-                            val y = laneY(l).toPx()
-                            cubicTo(x1 + bend, y1, x1 + bend, y, x1 + 2 * bend, y)
-                            lineTo(x2 - 2 * bend, y)
-                            cubicTo(x2 - bend, y, x2 - bend, y2, x2, y2)
-                        } else cubicTo(x1 + bend, y1, x2 - bend, y2, x2, y2)
-                    }, line, style = Stroke(1.5.dp.toPx()))
-                    val h = 5.dp.toPx()
-                    drawPath(Path().apply { moveTo(x2, y2); lineTo(x2 - h, y2 - h); lineTo(x2 - h, y2 + h); close() }, line)
+            Canvas(Modifier.fillMaxSize().then(if (onLines == null) Modifier else Modifier.pointerInput(Unit) { detectTapGestures { hit(this, it) } })) {
+                // 고른 선이 다른 선에 가리지 않게 나중에 그린다.
+                drawn.sortedBy { it in picked }.forEach { l ->
+                    val on = l in picked
+                    val color = if (on) strong else line
+                    drawPath(path(l), color, style = Stroke(if (on) 4.dp.toPx() else 1.5.dp.toPx()))
+                    val (x2, y2) = end(l)
+                    val h = if (on) 8.dp.toPx() else 5.dp.toPx()
+                    drawPath(Path().apply { moveTo(x2, y2); lineTo(x2 - h, y2 - h); lineTo(x2 - h, y2 + h); close() }, color)
                 }
             }
             layers.forEachIndexed { c, l ->
                 Text(if (l.size > 1) "${c + 1}단계, 병행 ${l.size}" else "${c + 1}단계", style = MaterialTheme.typography.labelMedium, softWrap = false,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.offset(x = (cellW + gapX) * c))
                 l.forEachIndexed { r, j ->
-                    JobNode(vm, j, look(j), Modifier.offset(x = (cellW + gapX) * c, y = head + (cellH + gapY) * r).width(cellW).height(cellH)) { onTap(j) }
+                    JobNode(vm, j, look(j), Modifier.offset(x = (cellW + gapX) * c, y = head + (cellH + gapY) * r).width(cellW).height(cellH), onHold?.let { f -> { f(j) } }) { onTap(j) }
                 }
             }
         }
@@ -343,8 +427,9 @@ private fun FlowChart(vm: AppViewModel, jobs: List<Job>, look: (Job) -> LinkLook
 // ---------- 4. 보드 ----------
 /** 급한 상태부터 위에서 아래로 쌓는다. 끝난 Job 은 많아지므로 접어 둔다. */
 @Composable
-private fun BoardView(vm: AppViewModel, jobs: List<Job>) {
+private fun BoardView(vm: AppViewModel, all: List<Job>, scope: Job?) {
     val s = vm.data
+    val jobs = all.filter { !s.isGroup(it.id) }
     var showDone by rememberSaveable { mutableStateOf(false) }
     val byStatus = jobs.groupBy { Rules.status(s, it, vm.today) }
     listOf(JobStatus.LATE, JobStatus.ACTIVE, JobStatus.WAITING, JobStatus.DONE).forEach { st ->
@@ -354,23 +439,31 @@ private fun BoardView(vm: AppViewModel, jobs: List<Job>) {
             Text("${st.label} ${list.size}", color = statusColor(st), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             if (done && list.isNotEmpty()) PillButton(onClick = { showDone = !showDone }) { Text(if (showDone) "접기" else "펼치기") }
         }
-        if (!done || showDone) list.forEach { j -> CompactJobRow(vm, j, showStatus = false) }
+        if (!done || showDone) list.forEach { j -> CompactJobRow(vm, j, scope, showStatus = false) }
     }
 }
 
 @Composable
-private fun CompactJobRow(vm: AppViewModel, j: Job, showStatus: Boolean = true, showConflict: Boolean = false) {
+private fun CompactJobRow(vm: AppViewModel, j: Job, scope: Job?, showStatus: Boolean = true, showConflict: Boolean = false, view: GoalView? = null, onLongClick: (() -> Unit)? = null) {
     val st = Rules.status(vm.data, j, vm.today)
-    Panel({ vm.push(Screen.JobDetail(j.id)) }) {
+    Panel({ vm.push(Screen.JobDetail(j.id, view)) }, onLongClick) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (showStatus) StatusBadge(st)
             Text(j.what, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             j.completedAt?.let { Hint("${it.toLocalDate()}") } ?: DueText(j.due, vm.today)
         }
+        // 지금 보는 화면보다 아래에 있는 상위만 붙인다.
+        val above = vm.data.ancestorsOf(j).let { l -> l.drop(l.indexOfFirst { it.id == scope?.id } + 1) }
+        if (above.isNotEmpty()) Hint(above.joinToString(" > ") { it.what })
+        belowText(vm.data, j)?.let { Hint(it) }
         outsideText(vm.data, j)?.let { Hint(it) }
         if (showConflict && Rules.dueConflict(vm.data, j)) WarnText("이전 Job의 기한이 이 Job보다 늦습니다")
     }
 }
+
+/** 하위가 있는 Job 에 붙이는 말. */
+private fun belowText(s: Snapshot, j: Job): String? =
+    s.descendantsOf(j.id).filter { !s.isGroup(it.id) }.takeIf { it.isNotEmpty() }?.let { l -> "하위 ${l.count { it.done }}/${l.size} 완료 >" }
 
 /** 다른 목표의 Job 은 보여주지 않으므로, 대기하는 이유만 짧게 알린다. 이름은 Job 화면에 있다. */
 private fun outsideText(s: Snapshot, j: Job): String? =

@@ -113,6 +113,6 @@ private fun TaskRow(vm: AppViewModel, t: Task) {
             if (t.done) Hint("~${t.due}") else DueText(t.due, vm.today)
         }
         Text(t.text, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Hint(listOfNotNull(s.project(job?.projectId)?.name, job?.takeIf { t.kind != Kind.JOB }?.what).joinToString(" > ").ifEmpty { "미연결" })
+        Hint((listOfNotNull(s.project(job?.projectId)?.name) + job?.let { s.ancestorsOf(it) }.orEmpty().map { it.what } + listOfNotNull(job?.takeIf { t.kind != Kind.JOB }?.what)).joinToString(" > ").ifEmpty { "미연결" })
     }
 }

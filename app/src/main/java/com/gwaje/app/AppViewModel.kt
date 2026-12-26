@@ -24,13 +24,16 @@ enum class GoalView(val label: String) { SUMMARY("요약"), TIMELINE("타임라�
 sealed interface Screen {
     data class ProjectDetail(val id: Long) : Screen
     data class GoalDetail(val id: Long) : Screen
-    data class JobDetail(val id: Long) : Screen
+    /** [view] 는 하위가 있는 Job 을 열 때 처음 보여줄 보기. */
+    data class JobDetail(val id: Long, val view: GoalView? = null) : Screen
     data class IssueDetail(val id: Long) : Screen
     data class LogDetail(val id: Long) : Screen
     data object NewProject : Screen
     // 등록 화면은 연 위치의 상위 항목을 받는다. 받은 것은 다시 고르지 않는다.
     data class NewGoals(val projectId: Long) : Screen
-    data class NewJob(val goalId: Long) : Screen
+    /** 흐름도에서 열면 [predId] 다음이나 [succId] 앞에 넣는다. */
+    data class NewJob(val goalId: Long, val parentId: Long? = null, val predId: Long? = null, val succId: Long? = null) : Screen
+    data class SplitJob(val jobId: Long) : Screen
     data class NewIssue(val jobId: Long?) : Screen
     /** [todo] 면 기한을 받는 To do, 아니면 로그. */
     data class NewLog(val todo: Boolean, val jobId: Long? = null, val issueId: Long? = null, val complete: Boolean = false) : Screen

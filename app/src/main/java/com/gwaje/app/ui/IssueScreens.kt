@@ -99,7 +99,7 @@ fun NewIssueScreen(vm: AppViewModel, fixedJob: Long?) {
             Picker("과제", s.project(projectId), s.activeProjects, { it.name }, "먼저 과제를 등록하세요") {
                 if (projectId != it.id) { projectId = it.id; jobId = null }
             }
-            Picker("Job", s.job(jobId), projectId?.let { s.jobsOf(it) }.orEmpty(), { it.what }, if (projectId == null) "과제를 먼저 선택하세요" else "Job을 먼저 등록하세요") { jobId = it.id }
+            Picker("Job", s.job(jobId), projectId?.let { s.jobsOf(it) }.orEmpty(), { jobLabel(s, it) }, if (projectId == null) "과제를 먼저 선택하세요" else "Job을 먼저 등록하세요") { jobId = it.id }
         }
         Field("문제점", problem, { problem = it }, lines = 4)
         Hint("문제점은 등록 후 고칠 수 없습니다. 조치와 확인은 언제든지 편집할 수 있습니다.")

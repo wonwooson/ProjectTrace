@@ -5,7 +5,7 @@
 
 ## 반드시 지킬 규칙
 1. 과제 삭제는 숨김이다. 하위 Job, 이슈, 로그와 이력을 지우지 않는다.
-2. Job 완료는 로그 등록으로만 한다. 별도의 완료 버튼을 만들지 않는다.
+2. Job 완료는 로그 등록으로만 한다. 별도의 완료 버튼을 만들지 않는다. 하위가 있는 Job만 예외로, 하위가 모두 끝나면 완료로 표시한다.
 3. Job 기한 변경에는 사유가 필수다. 이전 기한, 새 기한, 사유, 시각을 이력에 남긴다.
 
 ## 변경할 때 지킬 것
@@ -20,6 +20,6 @@
 JDK 17 또는 21과 Android SDK 36이 필요하다. Windows에서는 `.\gradlew.bat`을 쓴다.
 
 ```bash
-./gradlew testDebugUnitTest   # RulesTest, RepoTest, LifecycleTest, HomeTest, UpgradeTest, PaletteTest
+./gradlew testDebugUnitTest   # RulesTest, RepoTest, LifecycleTest, HierarchyTest, HomeTest, UpgradeTest, PaletteTest
 ./gradlew assembleDebug       # app/build/outputs/apk/debug/app-debug.apk
 ```

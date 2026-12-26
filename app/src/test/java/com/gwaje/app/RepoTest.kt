@@ -17,7 +17,7 @@ import java.io.File
 import java.time.LocalDate
 
 /**
- * 저장 로직 시험 45개 항목. 앞 항목이 만든 데이터를 뒤 항목이 이어서 쓰므로 순서를 바꾸지 않는다.
+ * 저장 로직 시험 51개 항목. 앞 항목이 만든 데이터를 뒤 항목이 이어서 쓰므로 순서를 바꾸지 않는다.
  * 실패해도 멈추지 않고 끝까지 확인한 뒤 실패한 항목 이름을 모두 보여준다.
  * Robolectric 이 제공하는 실제 안드로이드 SQLite 로 실행한다(첫 실행 때 안드로이드 이미지를 내려받는다).
  */
@@ -77,7 +77,7 @@ class RepoTest {
         val before = r.snapshot().logs.size
         rejects("complete twice", "이미 완료") { r.addLog("또", d, a, null, true) }; ok("no stray log", r.snapshot().logs.size == before)
         rejects("due after done", "완료된") { r.changeDue(a, d, "x") }; rejects("move completing log", "완료 처리한") { r.linkLog(l2, b, null) }
-        for ((q, sql) in listOf("event update" to "UPDATE event SET action='x'", "event delete" to "DELETE FROM event", "name" to "UPDATE project SET name='x'", "goal" to "UPDATE goal SET text='x'", "goal del" to "DELETE FROM goal", "job what" to "UPDATE job SET what='x'", "problem" to "UPDATE issue SET problem='x'", "log text" to "UPDATE log SET text='x'"))
+        for ((q, sql) in listOf("event update" to "UPDATE event SET action='x'", "event delete" to "DELETE FROM event", "name" to "UPDATE project SET name='x'", "goal" to "UPDATE goal SET text='x'", "goal del" to "DELETE FROM goal", "job goal" to "UPDATE job SET goal_id=1", "problem" to "UPDATE issue SET problem='x'", "log text" to "UPDATE log SET text='x'"))
             rejects("db blocks $q", "locked") { db.execSQL(sql) }
         r.deleteProject(p2, ""); rejects("deleted is read only", "조회만") { r.createIssue(o, "x") }; rejects("log on deleted", "조회만") { r.addLog("x", d, o, null, false) }
         val s1 = r.snapshot(); val e1 = r.events(); val json = r.exportJson()

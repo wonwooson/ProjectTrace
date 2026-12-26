@@ -60,7 +60,7 @@ private fun TargetPicker(s: Snapshot, projectId: Long?, jobId: Long?, issueId: L
     if (projectId == null) return
     Choice(listOf("Job", "이슈"), if (byIssue) 1 else 0) { byIssue = it == 1; onChange(projectId, null, null) }
     if (byIssue) Picker("이슈", s.issue(issueId), s.issuesOf(projectId), { it.problem }, "등록된 이슈가 없습니다") { onChange(projectId, null, it.id) }
-    else Picker("Job", s.job(jobId), s.jobsOf(projectId), { it.what }, "등록된 Job이 없습니다") { onChange(projectId, it.id, null) }
+    else Picker("Job", s.job(jobId), s.jobsOf(projectId), { jobLabel(s, it) }, "등록된 Job이 없습니다") { onChange(projectId, it.id, null) }
 }
 
 /** To do 와 로그의 등록 화면. Job 이나 이슈에서 열었으면 그곳에 바로 연결하고, 아니면 연결은 선택이다. */
@@ -77,7 +77,7 @@ fun NewLogScreen(vm: AppViewModel, init: Screen.NewLog) {
     var confirming by rememberSaveable { mutableStateOf(false) }
     val job = s.job(jobId)
     // Job 은 로그로만 완료한다.
-    val canComplete = !init.todo && job != null && !job.done
+    val canComplete = !init.todo && job != null && !job.done && !s.isGroup(job.id)
     val completing = complete && canComplete
     val save = {
         vm.save<Long>(if (init.todo) "To do를 등록했습니다." else if (completing) "로그를 등록하고 Job을 완료했습니다." else "로그를 등록했습니다.", { confirming = false; vm.pop() }) {
@@ -113,7 +113,7 @@ fun NewLogScreen(vm: AppViewModel, init: Screen.NewLog) {
         Confirm("Job을 완료할까요?", "완료", { confirming = false }, enabled = !vm.busy, onConfirm = { save() }) {
             Text(job.what)
             Text("되돌리려면 사유가 필요합니다.")
-            val pending = s.predsOf(job.id).filter { !it.done }
+            val pending = s.waitsFor(job).filter { !it.done }
             if (pending.isNotEmpty()) Text("아직 끝나지 않은 이전 Job: ${jobNames(pending)}")
             val open = s.issuesOfJob(job.id).filter { it.stage != IssueStage.CLOSED }
             if (open.isNotEmpty()) Text("아직 닫히지 않은 이슈: ${open.joinToString { "'${it.problem.brief()}'" }}")

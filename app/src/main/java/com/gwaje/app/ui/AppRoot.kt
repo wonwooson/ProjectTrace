@@ -102,12 +102,13 @@ fun AppRoot(vm: AppViewModel) {
                     }
                     is Screen.ProjectDetail -> ProjectDetailScreen(vm, screen.id)
                     is Screen.GoalDetail -> GoalDetailScreen(vm, screen.id)
-                    is Screen.JobDetail -> JobDetailScreen(vm, screen.id)
+                    is Screen.JobDetail -> JobDetailScreen(vm, screen.id, screen.view)
                     is Screen.IssueDetail -> IssueDetailScreen(vm, screen.id)
                     is Screen.LogDetail -> LogDetailScreen(vm, screen.id)
                     is Screen.NewProject -> NewProjectScreen(vm)
                     is Screen.NewGoals -> NewGoalsScreen(vm, screen.projectId)
-                    is Screen.NewJob -> NewJobScreen(vm, screen.goalId)
+                    is Screen.NewJob -> NewJobScreen(vm, screen)
+                    is Screen.SplitJob -> SplitJobScreen(vm, screen.jobId)
                     is Screen.NewIssue -> NewIssueScreen(vm, screen.jobId)
                     is Screen.NewLog -> NewLogScreen(vm, screen)
                     is Screen.Goals -> GoalsScreen(vm, screen.projectId)
@@ -154,7 +155,10 @@ private fun addsAt(vm: AppViewModel, screen: Screen?): List<Add> {
         }
         is Screen.ProjectDetail -> if (s.isReadOnly(screen.id)) emptyList() else listOf(Add("목표", "", Screen.NewGoals(screen.id)))
         is Screen.GoalDetail -> s.goal(screen.id)?.takeIf { !it.canceled && !s.isReadOnly(it.projectId) }?.let { listOf(Add("Job", "", Screen.NewJob(it.id))) }.orEmpty()
-        is Screen.JobDetail -> s.job(screen.id)?.takeIf { !s.locked(it) }?.let { listOf(Add("이슈", "해결할 문제점", Screen.NewIssue(it.id))) + notes(it.id, null) }.orEmpty()
+        is Screen.JobDetail -> s.job(screen.id)?.takeIf { !s.locked(it) }?.let {
+            val sub = if (s.isGroup(it.id)) listOf(Add("Job", "하위 Job 하나", Screen.NewJob(it.goalId, it.id))) else emptyList()
+            sub + Add("이슈", "해결할 문제점", Screen.NewIssue(it.id)) + notes(it.id, null)
+        }.orEmpty()
         is Screen.IssueDetail -> s.issue(screen.id)?.takeIf { !s.locked(it) }?.let { notes(null, it.id) }.orEmpty()
         else -> emptyList()
     }
@@ -164,12 +168,14 @@ private fun addsAt(vm: AppViewModel, screen: Screen?): List<Add> {
 @Composable
 private fun BarTitle(vm: AppViewModel, screen: Screen?) {
     val s = vm.data
-    val goal = s.goal((screen as? Screen.GoalDetail)?.id ?: s.job((screen as? Screen.JobDetail)?.id)?.goalId)
+    val job = s.job((screen as? Screen.JobDetail)?.id)
+    val goal = s.goal((screen as? Screen.GoalDetail)?.id ?: job?.goalId)
+    val parent = s.job(job?.parentId)
     if (goal == null) { Text(title(vm, screen), maxLines = 1, overflow = TextOverflow.Ellipsis); return }
     Column {
-        Text("${s.project(goal.projectId)?.name.orEmpty()} >", style = MaterialTheme.typography.labelLarge,
+        Text("${s.project(goal.projectId)?.name.orEmpty()} >" + if (parent != null) " ${goal.text} >" else "", style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (screen is Screen.JobDetail) Text(goal.text, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (screen is Screen.JobDetail) Text(parent?.what ?: goal.text, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -183,6 +189,7 @@ private fun title(vm: AppViewModel, screen: Screen?): String = when (screen) {
     is Screen.NewProject -> "과제 등록"
     is Screen.NewGoals -> "목표 등록"
     is Screen.NewJob -> "Job 등록"
+    is Screen.SplitJob -> "하위 Job 등록"
     is Screen.NewIssue -> "이슈 등록"
     is Screen.NewLog -> if (screen.todo) "To do 등록" else "로그 등록"
     is Screen.Goals -> "목표 관리"

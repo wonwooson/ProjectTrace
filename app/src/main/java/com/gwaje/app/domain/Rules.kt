@@ -41,21 +41,45 @@ data class CloseCheck(val openJobs: Int, val openIssues: Int, val doneJobs: Int,
     val kind get() = if (openJobs == 0 && openIssues == 0 && openLogs == 0 && doneJobs > 0) CloseKind.DONE else CloseKind.STOPPED
 }
 
-data class GanttBar(val job: Job, val start: LocalDate, val end: LocalDate, val status: JobStatus, val conflict: Boolean)
+data class GanttBar(val job: Job, val start: LocalDate, val end: LocalDate, val status: JobStatus, val conflict: Boolean, val depth: Int = 0)
 
 /** 흐름도의 관계 편집에서, 먼저 할 Job 을 고른 뒤 다른 Job 을 누르면 일어나는 일. */
 enum class LinkTap { SELF, LINK, UNLINK, BLOCKED }
 
 object Rules {
+    /**
+     * 하위가 있는 Job 의 기한과 완료를 하위에서 계산해 넣는다. 하위가 모두 끝나야 끝난 것이고,
+     * 기한은 남은 하위 가운데 가장 늦은 것이다. 저장하지 않으므로 하위를 바꾸면 저절로 따라간다.
+     */
+    fun rollUp(jobs: List<Job>): List<Job> {
+        val children = jobs.filter { it.parentId != null && !it.canceled }.groupBy { it.parentId }
+        fun roll(j: Job): Job {
+            val list = children[j.id]?.map { roll(it) } ?: return j
+            val open = list.filter { !it.done }
+            return j.copy(due = open.ifEmpty { list }.maxOf { it.due }, completedAt = if (open.isEmpty()) list.maxOf { it.completedAt!! } else null)
+        }
+        return jobs.map { roll(it) }
+    }
+
+    /** [target] 이 [job] 의 새 상위가 될 수 있는가. null 은 목표 바로 아래다. */
+    fun canMove(s: Snapshot, job: Job, target: Job?): Boolean = when {
+        target == null -> job.parentId != null
+        target.id == job.id || target.id == job.parentId || target.goalId != job.goalId || target.canceled -> false
+        target.done && !s.isGroup(target.id) -> false
+        else -> s.ancestorsOf(target).none { it.id == job.id }
+    }
+
     /** 기한 초과가 가장 급하므로, 이전 Job 이 남아 있어도 기한이 지났으면 지연으로 본다. */
     fun status(s: Snapshot, job: Job, today: LocalDate): JobStatus = when {
         job.done -> JobStatus.DONE
-        today.isAfter(job.due) -> JobStatus.LATE
-        s.predsOf(job.id).any { !it.done } -> JobStatus.WAITING
+        today.isAfter(job.due) || s.childrenOf(job.id).any { status(s, it, today) == JobStatus.LATE } -> JobStatus.LATE
+        s.waitsFor(job).any { !it.done } -> JobStatus.WAITING
         else -> JobStatus.ACTIVE
     }
 
-    fun progress(s: Snapshot, jobs: List<Job>, today: LocalDate): Progress {
+    /** 하위가 있는 Job 은 세지 않는다. 같은 일을 두 번 세지 않기 위해서다. */
+    fun progress(s: Snapshot, all: List<Job>, today: LocalDate): Progress {
+        val jobs = all.filter { !s.isGroup(it.id) }
         val by = jobs.groupingBy { status(s, it, today) }.eachCount()
         return Progress(
             total = jobs.size,
@@ -82,7 +106,7 @@ object Rules {
 
     /** 끝나지 않았고 바꿀 수 있는 업무 전부. */
     fun openTasks(s: Snapshot, today: LocalDate): List<Task> {
-        val jobs = s.jobs.filter { !it.done && !s.locked(it) }.map { Task(Kind.JOB, it.id, it.what, it.due) }
+        val jobs = s.jobs.filter { !it.done && !s.locked(it) && !s.isGroup(it.id) }.map { Task(Kind.JOB, it.id, it.what, it.due) }
         val issues = s.activeIssues.mapNotNull { i -> i.due?.let { Task(Kind.ISSUE, i.id, i.problem, it) } }
         val logs = s.logs.filter { !it.done && !s.locked(it) }.mapNotNull { l -> l.due?.let { Task(Kind.LOG, l.id, l.text, it) } }
         return (jobs + issues + logs).map { t ->
@@ -101,7 +125,7 @@ object Rules {
             return if (chosen || due == today) Task(kind, id, text, due, done = true, chosen = chosen) else null
         }
         fun kept(job: Job?) = job == null || (!job.canceled && s.project(job.projectId)?.deletedAt == null)
-        val jobs = s.jobs.filter { kept(it) }.mapNotNull { reached(Kind.JOB, it.id, it.what, it.due, it.completedAt) }
+        val jobs = s.jobs.filter { kept(it) && !s.isGroup(it.id) }.mapNotNull { reached(Kind.JOB, it.id, it.what, it.due, it.completedAt) }
         val issues = s.issues.filter { !it.canceled && kept(s.job(it.jobId)) }.mapNotNull { i ->
             reached(Kind.ISSUE, i.id, i.problem, i.checkDueDate, i.checkDoneAt) ?: reached(Kind.ISSUE, i.id, i.problem, i.actionDueDate, i.actionDoneAt)
         }
@@ -126,7 +150,7 @@ object Rules {
     }
 
     fun closeCheck(s: Snapshot, projectId: Long): CloseCheck {
-        val (done, open) = s.jobsOf(projectId).partition { it.done }
+        val (done, open) = s.jobsOf(projectId).filter { !s.isGroup(it.id) }.partition { it.done }
         return CloseCheck(open.size, s.issuesOf(projectId).count { it.stage != IssueStage.CLOSED }, done.size,
             s.logsOf(projectId).count { it.due != null && !it.done })
     }
@@ -158,11 +182,11 @@ object Rules {
 
     /** 이전 Job 의 기한이 이후 Job 의 기한보다 늦은 경우. 표시만 하고 날짜는 바꾸지 않는다. */
     fun dueConflict(s: Snapshot, job: Job): Boolean =
-        !job.done && s.predsOf(job.id).any { !it.done && it.due.isAfter(job.due) }
+        !job.done && s.waitsFor(job).any { !it.done && it.due.isAfter(job.due) }
 
     /** 끝나기를 기다리는 다른 목표의 Job 수. 목표 화면에서 왜 대기인지 알려준다. */
     fun outsideWait(s: Snapshot, job: Job): Int =
-        if (job.done) 0 else s.predsOf(job.id).count { !it.done && it.goalId != job.goalId }
+        if (job.done) 0 else s.waitsFor(job).count { !it.done && it.goalId != job.goalId }
 
     fun brief(s: Snapshot, projectId: Long, today: LocalDate): Brief = brief(s, s.jobsOf(projectId), today)
 
@@ -170,7 +194,7 @@ object Rules {
         val issues = jobs.flatMap { s.issuesOfJob(it.id) }.filter { it.stage != IssueStage.CLOSED }
         return Brief(
             progress(s, jobs, today),
-            weekDue = jobs.count { !it.done && it.due in today..today.plusDays(7) },
+            weekDue = jobs.count { !s.isGroup(it.id) && !it.done && it.due in today..today.plusDays(7) },
             openIssues = issues.size,
             lateIssues = issues.count { warning(it, today) != null },
         )
@@ -227,15 +251,24 @@ object Rules {
     /**
      * Job 에는 시작일 입력이 없으므로 막대의 시작은 계산한 값이다.
      * 이전 Job 이 있으면 그 완료일(미완료면 기한) 다음 날, 없으면 과제 시작일과 등록일 중 늦은 날.
-     * 이전 Job 은 [jobs] 밖에 있어도 계산에 넣는다.
+     * 이전 Job 은 [jobs] 밖에 있어도 계산에 넣는다. 하위가 있는 Job 의 막대는 하위 전체의 기간이고, 하위는 바로 아래에 이어진다.
      */
-    fun gantt(s: Snapshot, jobs: List<Job>, today: LocalDate): List<GanttBar> =
-        jobs.map { job ->
+    fun gantt(s: Snapshot, jobs: List<Job>, today: LocalDate): List<GanttBar> {
+        val order = compareBy<GanttBar>({ it.start }, { it.end }, { it.job.id })
+        val ids = jobs.map { it.id }.toSet()
+        fun leaf(job: Job, depth: Int): GanttBar {
             val end = job.completedAt?.toLocalDate() ?: job.due
-            val preds = s.predsOf(job.id)
+            val preds = s.waitsFor(job)
             val registered = job.createdAt.toLocalDate()
             val start = if (preds.isEmpty()) s.project(job.projectId)?.let { maxOf(it.startDate, registered) } ?: registered
             else preds.maxOf { it.completedAt?.toLocalDate() ?: it.due }.plusDays(1)
-            GanttBar(job, if (start.isAfter(end)) end else start, end, status(s, job, today), dueConflict(s, job))
-        }.sortedWith(compareBy({ it.start }, { it.end }, { it.job.id }))
+            return GanttBar(job, if (start.isAfter(end)) end else start, end, status(s, job, today), dueConflict(s, job), depth)
+        }
+        fun rows(job: Job, depth: Int): List<GanttBar> {
+            val below = s.childrenOf(job.id).map { rows(it, depth + 1) }.sortedWith { a, b -> order.compare(a.first(), b.first()) }
+            if (below.isEmpty()) return listOf(leaf(job, depth))
+            return listOf(GanttBar(job, below.minOf { it.first().start }, below.maxOf { it.first().end }, status(s, job, today), dueConflict(s, job), depth)) + below.flatten()
+        }
+        return jobs.filter { it.parentId !in ids }.map { rows(it, 0) }.sortedWith { a, b -> order.compare(a.first(), b.first()) }.flatten()
+    }
 }

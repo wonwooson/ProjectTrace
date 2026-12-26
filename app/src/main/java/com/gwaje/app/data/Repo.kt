@@ -37,9 +37,9 @@ class Repo(
             goals = db.list("SELECT id,project_id,text,created_at,canceled_at FROM goal ORDER BY id") {
                 Goal(it.getLong(0), it.getLong(1), it.getString(2), it.getLong(3), it.longOrNull(4))
             },
-            jobs = db.list("SELECT id,project_id,goal_id,what,due_date,created_at,completed_at,completed_log_id,canceled_at FROM job ORDER BY id") {
-                Job(it.getLong(0), it.getLong(1), it.getLong(2), it.getString(3), LocalDate.parse(it.getString(4)), it.getLong(5), it.longOrNull(6), it.longOrNull(7), it.longOrNull(8))
-            },
+            jobs = Rules.rollUp(db.list("SELECT id,project_id,goal_id,what,due_date,created_at,completed_at,completed_log_id,canceled_at,parent_id FROM job ORDER BY id") {
+                Job(it.getLong(0), it.getLong(1), it.getLong(2), it.getString(3), LocalDate.parse(it.getString(4)), it.getLong(5), it.longOrNull(6), it.longOrNull(7), it.longOrNull(8), it.longOrNull(9))
+            }),
             links = db.list("SELECT pred_id,succ_id FROM job_link WHERE removed_at IS NULL ORDER BY id") {
                 JobLink(it.getLong(0), it.getLong(1))
             },
@@ -111,10 +111,15 @@ class Repo(
     }
 
     // ---------- 등록 취소 ----------
-    /** 행은 지우지 않고 계산과 목록에서만 뺀다. 되돌릴 수 있다. */
-    fun cancel(kind: Kind, id: Long, reason: String) = tx { db ->
+    /**
+     * 행은 지우지 않고 계산과 목록에서만 뺀다. 되돌릴 수 있다. Job 을 취소하면 하위도 함께 취소한다.
+     * [bridge] 면 취소한 Job 의 앞뒤를 바로 잇는다.
+     */
+    fun cancel(kind: Kind, id: Long, reason: String, bridge: Boolean = false) = tx { db ->
         val r = required(reason, "취소 사유")
         val s = snapshot()
+        val at = now()
+        val below = if (kind == Kind.JOB) s.descendantsOf(id) else emptyList()
         when (kind) {
             Kind.GOAL -> {
                 val goal = s.goal(id) ?: notFound()
@@ -125,6 +130,7 @@ class Repo(
             Kind.JOB -> {
                 writableJob(db, id)
                 if (jobDone(db, id)) throw RuleException("완료를 먼저 되돌리세요.")
+                if (below.any { jobDone(db, it.id) }) throw RuleException("완료한 하위 Job이 있습니다. 완료를 먼저 되돌리거나 다른 곳으로 옮기세요.")
             }
             Kind.ISSUE -> writableIssue(db, id)
             Kind.LOG -> {
@@ -136,8 +142,15 @@ class Repo(
             }
             else -> error("cannot cancel $kind")
         }
-        db.set(kind.name.lowercase(Locale.ROOT), id, "canceled_at" to now())
+        db.set(kind.name.lowercase(Locale.ROOT), id, "canceled_at" to at)
         log(db, kind, id, "등록 취소", reason = r)
+        // 같은 시각을 넣어 두면 되돌릴 때 함께 취소한 하위를 찾을 수 있다.
+        below.forEach { db.set("job", it.id, "canceled_at" to at); log(db, Kind.JOB, it.id, "등록 취소", reason = r) }
+        if (kind == Kind.JOB && bridge) {
+            fun near(j: Job) = j.goalId == s.job(id)!!.goalId && j.parentId == s.job(id)!!.parentId
+            for (a in s.predsOf(id).filter(::near)) for (b in s.succsOf(id).filter(::near))
+                if (JobLink(a.id, b.id) !in s.links) insertLink(db, a.id, b.id)
+        }
     }
 
     fun uncancel(kind: Kind, id: Long, reason: String) = tx { db ->
@@ -148,6 +161,8 @@ class Repo(
             Kind.JOB -> (s.job(id) ?: notFound()).also {
                 writable(db, it.projectId)
                 if (s.goal(it.goalId)?.canceled == true) throw RuleException("달성목표의 취소를 먼저 되돌리세요.")
+                if (s.job(it.parentId)?.canceled == true) throw RuleException("상위 Job의 취소를 먼저 되돌리세요.")
+                if (it.parentId != null && jobDone(db, it.parentId)) throw RuleException("상위 Job의 완료를 먼저 되돌리세요.")
             }.canceled
             Kind.ISSUE -> (s.issue(id) ?: notFound()).also { writableJob(db, it.jobId) }.canceled
             Kind.LOG -> (s.log(id) ?: notFound()).also { checkTarget(db, it.jobId, it.issueId) }.canceled
@@ -156,23 +171,79 @@ class Repo(
         if (!canceled) throw RuleException("취소한 항목이 아닙니다.")
         db.set(kind.name.lowercase(Locale.ROOT), id, "canceled_at" to null)
         log(db, kind, id, "취소 되돌리기", reason = r)
+        if (kind == Kind.JOB) {
+            // 상위와 함께 취소한 하위만 되돌린다. 그 전에 따로 취소한 것은 그대로 둔다.
+            val at = s.job(id)!!.canceledAt
+            fun back(parent: Long) {
+                s.jobs.filter { it.parentId == parent && it.canceledAt == at }.forEach {
+                    db.set("job", it.id, "canceled_at" to null); log(db, Kind.JOB, it.id, "취소 되돌리기", reason = r); back(it.id)
+                }
+            }
+            back(id)
+        }
     }
 
     // ---------- Job ----------
-    fun createJob(goalId: Long, what: String, due: LocalDate, preds: List<Long>): Long = tx { db ->
+    /**
+     * [parentId] 가 있으면 그 Job 의 하위로 등록한다. [before] 의 Job 앞에 끼워 넣으면
+     * 새 Job 을 거쳐 가도록 [preds] 와의 직접 연결을 해제한다.
+     */
+    fun createJob(goalId: Long, what: String, due: LocalDate, preds: List<Long>, parentId: Long? = null, before: List<Long> = emptyList()): Long = tx { db ->
         val projectId = db.long("SELECT project_id FROM goal WHERE id=?", goalId) ?: throw RuleException("달성목표를 선택하세요.")
         writable(db, projectId)
         if (db.long("SELECT canceled_at FROM goal WHERE id=?", goalId) != null) throw RuleException(CANCELED)
-        val w = required(what, "무엇을")
-        val id = db.add("job", "project_id" to projectId, "goal_id" to goalId, "what" to w, "due_date" to due.toString(), "created_at" to now())
-        log(db, Kind.JOB, id, "등록", new = "$w / ~$due / ${Kind.GOAL.code(goalId)}")
+        val id = insertJob(db, projectId, goalId, parentId, required(what, "무엇을"), due)
         preds.distinct().forEach { insertLink(db, it, id) }
+        before.distinct().forEach { next ->
+            preds.distinct().forEach { p -> activeLink(db, p, next)?.let { removeLink(db, it, p, next) } }
+            writableJob(db, next)
+            insertLink(db, id, next)
+        }
         id
+    }
+
+    /** 한 줄에 하나씩 하위 Job 으로 나눈다. 기한은 우선 상위의 기한을 쓴다. [chain] 이면 쓴 순서대로 잇는다. */
+    fun splitJob(jobId: Long, texts: List<String>, chain: Boolean) = tx { db ->
+        val list = texts.map { it.trim() }.filter { it.isNotEmpty() }
+        if (list.isEmpty()) required("", "하위 Job")
+        val s = snapshot()
+        val job = s.job(jobId) ?: notFound()
+        val ids = list.map { insertJob(db, job.projectId, job.goalId, jobId, it, job.due) }
+        if (chain) {
+            // 이미 하위가 있으면 맨 끝의 하위 뒤에 잇는다.
+            val old = s.childrenOf(jobId)
+            old.filter { c -> s.succsOf(c.id).none { it.parentId == jobId } }.forEach { insertLink(db, it.id, ids.first()) }
+            ids.zipWithNext().forEach { (a, b) -> insertLink(db, a, b) }
+        }
+    }
+
+    fun renameJob(jobId: Long, what: String) = tx { db ->
+        val w = required(what, "무엇을")
+        writableJob(db, jobId)
+        if (jobDone(db, jobId)) throw RuleException("완료된 Job의 이름은 바꿀 수 없습니다.")
+        val old = db.text("SELECT what FROM job WHERE id=?", jobId)
+        if (old == w) throw RuleException("기존 이름과 같습니다.")
+        db.set("job", jobId, "what" to w)
+        log(db, Kind.JOB, jobId, "이름 변경", "이름", old, w)
+    }
+
+    /** 다른 상위로 옮긴다. null 이면 목표 바로 아래. 선후 관계는 같은 상위 안에서만 뜻이 있으므로 해제한다. */
+    fun moveJob(jobId: Long, parentId: Long?) = tx { db ->
+        writableJob(db, jobId)
+        val s = snapshot()
+        val job = s.job(jobId)!!
+        val target = parentId?.let { s.job(it) ?: notFound() }
+        if (!Rules.canMove(s, job, target)) throw RuleException("이 위치로 옮길 수 없습니다.")
+        db.list("SELECT id,pred_id,succ_id FROM job_link WHERE removed_at IS NULL") { Triple(it.getLong(0), it.getLong(1), it.getLong(2)) }
+            .filter { it.second == jobId || it.third == jobId }.forEach { removeLink(db, it.first, it.second, it.third) }
+        db.set("job", jobId, "parent_id" to parentId)
+        log(db, Kind.JOB, jobId, "상위 변경", "상위 Job", job.parentId?.let { Kind.JOB.code(it) }, parentId?.let { Kind.JOB.code(it) })
     }
 
     fun changeDue(jobId: Long, due: LocalDate, reason: String) = tx { db ->
         val r = required(reason, "변경 사유")
         writableJob(db, jobId)
+        notGroup(db, jobId, "기한은 하위 Job에서 바꾸세요.")
         if (jobDone(db, jobId)) throw RuleException("완료된 Job의 기한은 바꿀 수 없습니다.")
         val old = db.text("SELECT due_date FROM job WHERE id=?", jobId)
         if (old == due.toString()) throw RuleException("기존 기한과 같습니다.")
@@ -196,10 +267,7 @@ class Repo(
 
     fun unlink(pred: Long, succ: Long) = tx { db ->
         writableJob(db, succ)
-        val id = db.long("SELECT id FROM job_link WHERE pred_id=? AND succ_id=? AND removed_at IS NULL", pred, succ)
-            ?: throw RuleException("이미 해제된 관계입니다.")
-        db.set("job_link", id, "removed_at" to now())
-        log(db, Kind.JOB, succ, "선후 관계 해제", "이전 Job", Kind.JOB.code(pred), null)
+        removeLink(db, activeLink(db, pred, succ) ?: throw RuleException("이미 해제된 관계입니다."), pred, succ)
     }
 
     // ---------- 이슈 ----------
@@ -266,6 +334,7 @@ class Repo(
         val id = db.add("log", "text" to t, "log_date" to date.toString(), "created_at" to now(), "job_id" to jobId, "issue_id" to issueId, "due_date" to due?.toString())
         log(db, Kind.LOG, id, "등록", new = t + (due?.let { " / ~$it" } ?: "") + (target(jobId, issueId)?.let { " / $it" } ?: " / 미연결"))
         if (completeJob && jobId != null) {
+            notGroup(db, jobId, "하위 Job을 모두 완료하면 저절로 완료됩니다.")
             if (jobDone(db, jobId)) throw RuleException("이미 완료된 Job입니다.")
             db.set("job", jobId, "completed_at" to now(), "completed_log_id" to id)
             log(db, Kind.JOB, jobId, "완료", "완료 로그", null, Kind.LOG.code(id))
@@ -318,7 +387,7 @@ class Repo(
     fun setTarget(kind: Kind, id: Long) = tx { db ->
         val day = now().toLocalDate()
         when (kind) {
-            Kind.JOB -> { writableJob(db, id); if (jobDone(db, id)) throw RuleException("완료된 Job입니다.") }
+            Kind.JOB -> { writableJob(db, id); notGroup(db, id, "오늘 목표는 하위 Job에서 정하세요."); if (jobDone(db, id)) throw RuleException("완료된 Job입니다.") }
             Kind.ISSUE -> { writableIssue(db, id); if (snapshot().issue(id)?.due == null) throw RuleException("완료된 이슈입니다.") }
             Kind.LOG -> writableLog(db, id).let {
                 if (it.due == null) throw RuleException("기한이 있는 로그만 오늘 목표로 정할 수 있습니다.")
@@ -375,10 +444,35 @@ class Repo(
         return id
     }
 
+    private fun insertJob(db: SQLiteDatabase, projectId: Long, goalId: Long, parentId: Long?, what: String, due: LocalDate): Long {
+        if (parentId != null) {
+            writableJob(db, parentId)
+            if (jobGoal(db, parentId) != goalId) throw RuleException("상위 Job의 목표가 다릅니다.")
+            if (jobDone(db, parentId)) throw RuleException("완료된 Job은 나눌 수 없습니다. 완료를 먼저 되돌리세요.")
+        }
+        val id = db.add("job", "project_id" to projectId, "goal_id" to goalId, "what" to what, "due_date" to due.toString(), "created_at" to now(), "parent_id" to parentId)
+        log(db, Kind.JOB, id, "등록", new = "$what / ~$due / ${Kind.GOAL.code(goalId)}" + (parentId?.let { " / 상위 ${Kind.JOB.code(it)}" } ?: ""))
+        return id
+    }
+
+    private fun activeLink(db: SQLiteDatabase, pred: Long, succ: Long): Long? =
+        db.long("SELECT id FROM job_link WHERE pred_id=? AND succ_id=? AND removed_at IS NULL", pred, succ)
+
+    private fun removeLink(db: SQLiteDatabase, id: Long, pred: Long, succ: Long) {
+        db.set("job_link", id, "removed_at" to now())
+        log(db, Kind.JOB, succ, "선후 관계 해제", "이전 Job", Kind.JOB.code(pred), null)
+    }
+
+    private fun notGroup(db: SQLiteDatabase, jobId: Long, what: String) {
+        if (db.long("SELECT id FROM job WHERE parent_id=? AND canceled_at IS NULL LIMIT 1", jobId) != null)
+            throw RuleException("하위 Job이 있습니다. $what")
+    }
+
     private fun insertLink(db: SQLiteDatabase, pred: Long, succ: Long) {
         writableJob(db, pred)
         // 이 규칙 전에 만든 다른 목표와의 관계는 그대로 두고, 새로 만드는 것만 막는다.
         if (jobGoal(db, pred) != jobGoal(db, succ)) throw RuleException("같은 목표의 Job끼리만 연결할 수 있습니다.")
+        if (jobParent(db, pred) != jobParent(db, succ)) throw RuleException("상위가 같은 Job끼리만 연결할 수 있습니다.")
         val links = db.list("SELECT pred_id,succ_id FROM job_link WHERE removed_at IS NULL") { JobLink(it.getLong(0), it.getLong(1)) }
         if (JobLink(pred, succ) in links) throw RuleException("이미 연결된 관계입니다.")
         if (Rules.wouldCycle(links, pred, succ)) throw RuleException("선후 관계가 서로 맞물려 순환합니다.")
@@ -430,6 +524,8 @@ class Repo(
 
     private fun jobGoal(db: SQLiteDatabase, jobId: Long): Long =
         db.long("SELECT goal_id FROM job WHERE id=?", jobId) ?: throw RuleException("Job을 선택하세요.")
+
+    private fun jobParent(db: SQLiteDatabase, jobId: Long): Long? = db.long("SELECT parent_id FROM job WHERE id=?", jobId)
 
     private fun jobDone(db: SQLiteDatabase, jobId: Long) = db.long("SELECT completed_at FROM job WHERE id=?", jobId) != null
 

@@ -37,6 +37,8 @@ data class Goal(val id: Long, val projectId: Long, val text: String, val created
 data class Job(
     val id: Long, val projectId: Long, val goalId: Long, val what: String, val due: LocalDate,
     val createdAt: Long, val completedAt: Long?, val completedLogId: Long?, val canceledAt: Long? = null,
+    /** 상위 Job. 하위가 있는 Job 의 [due] 와 [completedAt] 은 하위에서 계산한 값이다. */
+    val parentId: Long? = null,
 ) {
     val canceled get() = canceledAt != null
     val code get() = Kind.JOB.code(id)
@@ -136,12 +138,27 @@ data class Snapshot(
     fun predsOf(jobId: Long) = links.filter { it.succ == jobId }.mapNotNull { job(it.pred) }.filter { !it.canceled }
     fun succsOf(jobId: Long) = links.filter { it.pred == jobId }.mapNotNull { job(it.succ) }.filter { !it.canceled }
 
+    // ---------- 계층 ----------
+    private val childrenByParent = jobs.filter { it.parentId != null && !it.canceled }.groupBy { it.parentId!! }
+    fun childrenOf(jobId: Long): List<Job> = childrenByParent[jobId].orEmpty()
+    /** 하위가 있는 Job. 직접 완료하거나 기한을 바꿀 수 없다. */
+    fun isGroup(jobId: Long) = jobId in childrenByParent
+    /** 가장 위부터 바로 위까지. */
+    fun ancestorsOf(job: Job): List<Job> = generateSequence(job(job.parentId)) { job(it.parentId) }.toList().asReversed()
+    /** 자신을 뺀 모든 하위. */
+    fun descendantsOf(jobId: Long): List<Job> = childrenOf(jobId).flatMap { listOf(it) + descendantsOf(it.id) }
+    /** 흐름도 한 장에 그리는 것. [parentId] 가 없으면 목표 바로 아래. */
+    fun levelOf(goalId: Long, parentId: Long?): List<Job> = jobs.filter { it.goalId == goalId && it.parentId == parentId && !it.canceled }
+    /** 시작하려면 끝나야 하는 Job. 상위가 기다리면 하위도 기다린다. */
+    fun waitsFor(job: Job): List<Job> = (ancestorsOf(job) + job).flatMap { predsOf(it.id) }.distinct()
+
     fun canceledGoalsOf(projectId: Long) = goals.filter { it.projectId == projectId && it.canceled }
 
     // 목표 화면은 고른 목표의 것만 보여준다.
     fun jobsOfGoal(goalId: Long) = jobs.filter { it.goalId == goalId && !it.canceled }
     fun issuesOfGoal(goalId: Long) = jobsOfGoal(goalId).flatMap { issuesOfJob(it.id) }
-    fun canceledJobsOfGoal(goalId: Long) = jobs.filter { it.goalId == goalId && it.canceled }
+    /** 상위와 함께 취소한 하위는 상위만 보여준다. */
+    fun canceledJobsOfGoal(goalId: Long) = jobs.filter { it.goalId == goalId && it.canceled && job(it.parentId)?.canceled != true }
     fun canceledIssuesOfGoal(goalId: Long) = issues.filter { it.canceled && job(it.jobId)?.goalId == goalId }
     fun canceledLogsOfGoal(goalId: Long) = logs.filter { it.canceled && job(it.jobId ?: issue(it.issueId)?.jobId)?.goalId == goalId }
     /** 어느 과제에도 속하지 않은 취소한 로그. */

@@ -79,8 +79,16 @@ object Schema {
         block("target_no_delete", "BEFORE DELETE ON target"),
     )
 
+    /** Job 의 계층. 비어 있으면 목표 바로 아래다. 옮기거나 복원할 때 상위의 번호가 더 클 수 있어 저장이 끝날 때 검사한다. */
+    private val V4 = listOf(
+        "ALTER TABLE job ADD COLUMN parent_id INTEGER REFERENCES job(id) DEFERRABLE INITIALLY DEFERRED",
+        // 이름은 이력을 남기고 고칠 수 있다.
+        "DROP TRIGGER job_fixed",
+        block("job_fixed", "BEFORE UPDATE OF id, project_id, goal_id, created_at ON job"),
+    )
+
     /** steps[n] 을 적용하면 버전 n+1 이 된다. 새 버전은 여기 끝에 추가. */
-    val steps: List<List<String>> = listOf(V1, V2, V3)
+    val steps: List<List<String>> = listOf(V1, V2, V3, V4)
     val version: Int get() = steps.size
 
     /** 복원 시 넣는 순서(부모 먼저). 새 테이블은 끝에 추가. */

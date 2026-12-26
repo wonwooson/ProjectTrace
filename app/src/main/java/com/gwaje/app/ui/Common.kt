@@ -4,6 +4,7 @@ package com.gwaje.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -103,11 +104,11 @@ fun Hint(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun Panel(onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+fun Panel(onClick: (() -> Unit)? = null, onLongClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     Column(
         Modifier.fillMaxWidth().clip(shape).background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick) else Modifier)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
         content = content,
@@ -370,7 +371,10 @@ fun LogRow(s: Snapshot, log: LogEntry, today: LocalDate, onClick: () -> Unit) {
 }
 
 /** 등록 화면과 상세 화면 위에 쓰는 위치. */
-fun jobPath(s: Snapshot, job: Job): String = "${s.project(job.projectId)?.name.orEmpty()} > ${s.goal(job.goalId)?.text.orEmpty()} > ${job.what}"
+fun jobPath(s: Snapshot, job: Job): String = "${s.project(job.projectId)?.name.orEmpty()} > ${s.goal(job.goalId)?.text.orEmpty()} > ${jobLabel(s, job)}"
+
+/** 상위 Job 까지 붙인 이름. 고르는 목록에서 같은 이름의 하위를 구분한다. */
+fun jobLabel(s: Snapshot, job: Job): String = (s.ancestorsOf(job) + job).joinToString(" > ") { it.what }
 
 /** Job 이나 이슈에 연결한 것을 To do 와 로그로 나눠 보여준다. To do 는 남은 것부터 기한 순서다. */
 @Composable
