@@ -13,6 +13,9 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -20,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
@@ -53,6 +57,8 @@ private fun WorkScreen(vm: AppViewModel, goal: Goal, parent: Job?, start: GoalVi
     val p = b.progress
     var view by rememberSaveable { mutableStateOf(start ?: GoalView.SUMMARY) }
     var whole by rememberSaveable { mutableStateOf(false) }
+    // 타임라인에서 펼친 상위 Job. 다른 보기에 다녀와도 유지한다.
+    var unfolded by rememberSaveable { mutableStateOf(emptyList<Long>()) }
 
     Column(Modifier.fillMaxSize()) {
         // 어느 목표를 보고 있는지 알 수 있게 이 부분은 스크롤하지 않는다.
@@ -78,8 +84,8 @@ private fun WorkScreen(vm: AppViewModel, goal: Goal, parent: Job?, start: GoalVi
                 if (jobs.isEmpty()) Hint(if (goal.canceled || s.isReadOnly(goal.projectId)) "등록된 Job이 없습니다." else "＋ 버튼으로 Job을 등록하세요.")
                 else when (view) {
                     GoalView.SUMMARY -> GoalSummary(vm, jobs, b, parent)
-                    GoalView.TIMELINE -> TimelineView(vm, jobs)
                     GoalView.FLOW -> FlowView(vm, s.levelOf(goal.id, parent?.id))
+                    GoalView.TIMELINE -> TimelineView(vm, jobs, goal.id, parent?.id, unfolded.toSet()) { unfolded = it.toList() }
                     GoalView.BOARD -> BoardView(vm, jobs, parent)
                 }
                 if (view == GoalView.SUMMARY) { if (parent == null) CanceledItems(vm, goal.id) else JobSections(vm, parent) }
@@ -134,105 +140,7 @@ private fun CanceledItems(vm: AppViewModel, goalId: Long) {
     }
 }
 
-// ---------- 2. 타임라인 ----------
-private val ROW = 48.dp
-private val HEAD = 28.dp
-
-@Composable
-private fun TimelineView(vm: AppViewModel, jobs: List<Job>) {
-    var scale by rememberSaveable { mutableStateOf(1) }
-    Choice(listOf("일", "주", "월"), scale) { scale = it }
-    // 막대에는 글자가 없으므로 색의 뜻을 적어 둔다.
-    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        listOf(JobStatus.LATE, JobStatus.ACTIVE, JobStatus.WAITING, JobStatus.DONE).forEach { Text("■ ${it.label}", color = statusColor(it), style = MaterialTheme.typography.labelLarge) }
-    }
-    Timeline(vm, jobs, scale)
-    OutsideHints(vm, jobs)
-    Hint("막대의 시작은 계산한 값입니다. 이전 Job이 있으면 그 다음 날, 없으면 과제 시작일과 등록일 중 늦은 날입니다. 막대 옆 날짜는 기한이고, 끝난 Job은 완료일입니다. 굵은 이름은 하위 Job이 있는 Job이고, 가는 막대는 하위 전체의 기간입니다. 세로선은 오늘입니다.")
-}
-
-@Composable
-private fun Timeline(vm: AppViewModel, jobs: List<Job>, scale: Int) {
-    val s = vm.data
-    val today = vm.today
-    val bars = Rules.gantt(s, jobs, today)
-
-    val first = minOf(bars.minOf { it.start }, today).minusDays(3)
-    val last = maxOf(bars.maxOf { maxOf(it.end, it.job.due) }, today).plusDays(10)
-    val days = ChronoUnit.DAYS.between(first, last).toInt() + 1
-    // 기간이 아주 길어도 그릴 수 있는 폭을 넘지 않게 한다.
-    val dayW = minOf(listOf(18f, 8f, 3f)[scale], 8000f / days).dp
-    val index = bars.withIndex().associate { it.value.job.id to it.index }
-    fun x(d: LocalDate) = dayW * ChronoUnit.DAYS.between(first, d).toInt()
-
-    val scroll = rememberScrollState()
-    val density = LocalDensity.current
-    LaunchedEffect(scale) {
-        scroll.scrollTo(with(density) { (x(today) - 80.dp).coerceAtLeast(0.dp).roundToPx() })
-    }
-    val grid = MaterialTheme.colorScheme.outlineVariant
-    val line = MaterialTheme.colorScheme.outline
-    val now = MaterialTheme.colorScheme.onSurface
-    val marks = (0 until days).map { first.plusDays(it.toLong()) }.filter {
-        when (scale) { 0 -> it.dayOfWeek.value == 1; 1 -> it.dayOfMonth == 1 || it.dayOfMonth == 15; else -> it.dayOfMonth == 1 }
-    }
-
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.width(if (bars.any { it.depth > 0 }) 136.dp else 116.dp).padding(start = 10.dp)) {
-            Spacer(Modifier.height(HEAD))
-            bars.forEach { b ->
-                Column(Modifier.height(ROW).fillMaxWidth().clickable { vm.push(Screen.JobDetail(b.job.id)) }, verticalArrangement = Arrangement.Center) {
-                    // 깊이 나눠도 이름을 읽을 수 있게 들여쓰기는 세 단계까지만 한다.
-                    Text(b.job.what, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
-                        fontWeight = if (s.isGroup(b.job.id)) FontWeight.Bold else null, modifier = Modifier.padding(start = 10.dp * minOf(b.depth, 3)))
-                }
-            }
-        }
-        Box(Modifier.horizontalScroll(scroll)) {
-            // 마지막 막대의 날짜가 잘리지 않게 오른쪽을 비운다.
-            Box(Modifier.width(dayW * days + 40.dp).height(HEAD + ROW * bars.size)) {
-                Canvas(Modifier.fillMaxSize()) {
-                    marks.forEach { m -> drawLine(grid, Offset(x(m).toPx(), HEAD.toPx()), Offset(x(m).toPx(), size.height)) }
-                    bars.forEachIndexed { i, b ->
-                        s.predsOf(b.job.id).forEach { pred ->
-                            val pi = index[pred.id] ?: return@forEach
-                            val x1 = x(bars[pi].end.plusDays(1)).toPx()
-                            val y1 = (HEAD + ROW * pi + ROW / 2).toPx()
-                            val x2 = x(b.start).toPx()
-                            val y2 = (HEAD + ROW * i + ROW / 2).toPx()
-                            val mid = x1 + 4.dp.toPx()
-                            drawPath(Path().apply { moveTo(x1, y1); lineTo(mid, y1); lineTo(mid, y2); lineTo(x2, y2) }, line, style = Stroke(1.5.dp.toPx()))
-                        }
-                    }
-                    val t = x(today).toPx()
-                    drawLine(now, Offset(t, HEAD.toPx()), Offset(t, size.height), strokeWidth = 2.dp.toPx())
-                }
-                marks.forEach { m ->
-                    Text(if (scale == 2) "${m.year % 100}.${m.monthValue}" else "${m.monthValue}/${m.dayOfMonth}", softWrap = false,
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.offset(x = x(m), y = 8.dp))
-                }
-                bars.forEachIndexed { i, b ->
-                    val color = statusColor(b.status)
-                    val group = s.isGroup(b.job.id)
-                    val width = maxOf(dayW * (ChronoUnit.DAYS.between(b.start, b.end).toInt() + 1), 6.dp)
-                    val base = Modifier.offset(x = x(b.start), y = HEAD + ROW * i + if (group) 19.dp else 13.dp).width(width).height(if (group) 10.dp else 22.dp).clip(RoundedCornerShape(5.dp))
-                    // 대기는 테두리, 나머지는 채움으로 색 외에도 구분된다.
-                    Box((if (b.status == JobStatus.WAITING) base.background(color.copy(alpha = 0.15f)).border(1.5.dp, color, RoundedCornerShape(5.dp)) else base.background(color))
-                        .clickable { vm.push(Screen.JobDetail(b.job.id)) })
-                    Text("${b.end.monthValue}/${b.end.dayOfMonth}", softWrap = false, style = MaterialTheme.typography.labelSmall,
-                        color = if (b.status == JobStatus.LATE) color else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.offset(x = x(b.start) + width + 8.dp, y = HEAD + ROW * i + 16.dp).background(MaterialTheme.colorScheme.surfaceContainerLow))
-                }
-            }
-        }
-    }
-    bars.filter { it.conflict }.forEach {
-        WarnText("'${it.job.what.brief()}': 이전 Job의 기한이 더 늦습니다")
-    }
-}
-
-// ---------- 3. 흐름도 ----------
+// ---------- 2. 흐름도 ----------
 /** 관계 편집에서 카드 하나의 모양. [tag] 는 기한 자리에 적는 말이다. */
 private data class LinkLook(val tag: String?, val strong: Boolean = false, val faint: Boolean = false)
 
@@ -296,7 +204,7 @@ private fun FlowView(vm: AppViewModel, all: List<Job>) {
     }
     if (free.isNotEmpty()) {
         Hint("선후 관계가 없는 Job ${free.size}")
-        val list = free.sortedWith(compareBy({ it.done }, { it.due }))
+        val list = free.sortedWith(Rules.FREE)
         if (editing) list.chunked(2).forEach { two ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 two.forEach { j -> JobNode(vm, j, look(j), Modifier.weight(1f).height(76.dp), { hold(j) }) { tap(j) } }
@@ -357,11 +265,13 @@ private fun FlowChart(
 ) {
     val s = vm.data
     val layers = Rules.layers(jobs, s.links)
-    val cellW = 148.dp; val cellH = 76.dp; val gapX = 36.dp; val gapY = 12.dp; val head = 26.dp
+    val cellW = 148.dp; val cellH = 76.dp; val gapX = 36.dp; val gapY = 12.dp
+    // 병행이 없어도 연결을 마칠 때 누를 빈 곳을 남긴다.
+    val head = if (layers.any { it.size > 1 }) 26.dp else 14.dp
     val pos = HashMap<Long, Pair<Int, Int>>()
     layers.forEachIndexed { c, l -> l.forEachIndexed { r, j -> pos[j.id] = c to r } }
     val rows = layers.maxOf { it.size }
-    // 단계를 건너뛰는 선은 중간 카드에 가리지 않게 카드 아래로 돌린다. 선마다 높이를 달리해 겹치지 않게 한다.
+    // 열을 건너뛰는 선은 중간 카드에 가리지 않게 카드 아래로 돌린다. 선마다 높이를 달리해 겹치지 않게 한다.
     val detours = Rules.detours(layers, s.links)
     val lanes = detours.keys.withIndex().associate { it.value to it.index }
     val laneGap = 8.dp
@@ -414,13 +324,141 @@ private fun FlowChart(
                 }
             }
             layers.forEachIndexed { c, l ->
-                Text(if (l.size > 1) "${c + 1}단계, 병행 ${l.size}" else "${c + 1}단계", style = MaterialTheme.typography.labelMedium, softWrap = false,
+                if (l.size > 1) Text("병행 ${l.size}", style = MaterialTheme.typography.labelMedium, softWrap = false,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.offset(x = (cellW + gapX) * c))
                 l.forEachIndexed { r, j ->
                     JobNode(vm, j, look(j), Modifier.offset(x = (cellW + gapX) * c, y = head + (cellH + gapY) * r).width(cellW).height(cellH), onHold?.let { f -> { f(j) } }) { onTap(j) }
                 }
             }
         }
+    }
+}
+
+// ---------- 3. 타임라인 ----------
+private val ROW = 48.dp
+private val HEAD = 40.dp
+
+@Composable
+private fun TimelineView(vm: AppViewModel, jobs: List<Job>, goalId: Long, parentId: Long?, open: Set<Long>, onOpen: (Set<Long>) -> Unit) {
+    var scale by rememberSaveable { mutableStateOf(1) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Choice(listOf("일", "주", "월"), scale) { scale = it }
+        Spacer(Modifier.weight(1f))
+        if (jobs.any { !it.done } && jobs.none { vm.data.locked(it) })
+            PillButton(onClick = { vm.push(Screen.Schedule(goalId, parentId)) }) { Text("일정 만들기") }
+    }
+    // 막대에는 글자가 없으므로 색의 뜻을 적어 둔다.
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        listOf(JobStatus.LATE, JobStatus.ACTIVE, JobStatus.WAITING, JobStatus.DONE).forEach { Text("■ ${it.label}", color = statusColor(it), style = MaterialTheme.typography.labelLarge) }
+    }
+    Timeline(vm, jobs, scale, open, onOpen)
+    OutsideHints(vm, jobs)
+    Hint("막대의 시작은 계산한 값입니다. 이전 Job이 있으면 그 다음 날, 없으면 과제 시작일과 등록일 중 늦은 날입니다. 소요일이 있으면 그 길이로 그립니다. 막대 옆 날짜는 기한이고, 끝난 Job은 완료일입니다. 굵은 이름은 하위가 있는 Job이고 가는 막대는 하위 전체의 기간입니다. 이름을 누르면 펼치거나 접고, 막대를 누르면 엽니다. 세로선은 오늘입니다.")
+}
+
+@Composable
+private fun Timeline(vm: AppViewModel, jobs: List<Job>, scale: Int, open: Set<Long>, onOpen: (Set<Long>) -> Unit) {
+    val s = vm.data
+    val today = vm.today
+    val all = Rules.gantt(s, jobs, today)
+    val bars = Rules.unfolded(all, open)
+    val groups = all.map { it.job.id }.filter { s.isGroup(it) }.toSet()
+
+    // 접어도 날짜의 위치가 바뀌지 않게 모든 막대로 폭을 정한다.
+    val first = minOf(all.minOf { it.start }, today).minusDays(3)
+    val last = maxOf(all.maxOf { maxOf(it.end, it.job.due) }, today).plusDays(10)
+    val days = ChronoUnit.DAYS.between(first, last).toInt() + 1
+    // 기간이 아주 길어도 그릴 수 있는 폭을 넘지 않게 한다.
+    val dayW = minOf(listOf(18f, 8f, 3f)[scale], 8000f / days).dp
+    val index = bars.withIndex().associate { it.value.job.id to it.index }
+    fun x(d: LocalDate) = dayW * ChronoUnit.DAYS.between(first, d).toInt()
+
+    val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    LaunchedEffect(scale) {
+        scroll.scrollTo(with(density) { (x(today) - 80.dp).coerceAtLeast(0.dp).roundToPx() })
+    }
+    val grid = MaterialTheme.colorScheme.outlineVariant
+    val line = MaterialTheme.colorScheme.outline
+    val now = MaterialTheme.colorScheme.onSurface
+    val marks = (0 until days).map { first.plusDays(it.toLong()) }.filter {
+        when (scale) { 0 -> it.dayOfWeek.value == 1; 1 -> it.dayOfMonth == 1 || it.dayOfMonth == 15; else -> it.dayOfMonth == 1 }
+    }
+
+    // 큰 Job 사이에 선을 그어 어디까지가 한 묶음인지 보인다.
+    val edges = if (groups.isEmpty()) emptyList() else bars.indices.filter { it > 0 && bars[it].depth == 0 }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow).drawBehind {
+        edges.forEach { i -> (HEAD + ROW * i).toPx().let { y -> drawLine(grid, Offset(0f, y), Offset(size.width, y), 1.dp.toPx()) } }
+    }) {
+        Column(Modifier.width(if (groups.isEmpty()) 116.dp else 148.dp).padding(start = if (groups.isEmpty()) 10.dp else 4.dp)) {
+            Box(Modifier.height(HEAD).fillMaxWidth().then(if (groups.isEmpty()) Modifier else Modifier.clickable { onOpen(if (open.any { it in groups }) emptySet() else groups) }), contentAlignment = Alignment.CenterStart) {
+                if (groups.isNotEmpty()) Text(if (open.any { it in groups }) "모두 접기" else "모두 펼치기", style = MaterialTheme.typography.labelLarge, softWrap = false, modifier = Modifier.padding(start = 6.dp))
+            }
+            bars.forEach { b ->
+                val id = b.job.id
+                val group = id in groups
+                val shown = id in open
+                Row(
+                    Modifier.height(ROW).fillMaxWidth().clickable(onClickLabel = if (!group) "열기" else if (shown) "접기" else "펼치기") {
+                        if (!group) vm.push(Screen.JobDetail(id)) else onOpen(if (shown) open - id else open + id)
+                        // 깊이 나눠도 이름을 읽을 수 있게 들여쓰기는 세 번까지만 한다.
+                    }.padding(start = 10.dp * minOf(b.depth, 3)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (group) Icon(if (shown) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, modifier = Modifier.size(20.dp))
+                    else if (groups.isNotEmpty()) Spacer(Modifier.width(20.dp))
+                    Column {
+                        Text(b.job.what, maxLines = if (group) 1 else 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, fontWeight = if (group) FontWeight.Bold else null)
+                        if (group) s.descendantsOf(id).filter { !s.isGroup(it.id) }.let { l ->
+                            Text("${l.count { it.done }}/${l.size} 완료", softWrap = false, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+        Box(Modifier.horizontalScroll(scroll)) {
+            // 마지막 막대의 날짜가 잘리지 않게 오른쪽을 비운다.
+            Box(Modifier.width(dayW * days + 40.dp).height(HEAD + ROW * bars.size)) {
+                Canvas(Modifier.fillMaxSize()) {
+                    marks.forEach { m -> drawLine(grid, Offset(x(m).toPx(), HEAD.toPx()), Offset(x(m).toPx(), size.height)) }
+                    bars.forEachIndexed { i, b ->
+                        s.predsOf(b.job.id).forEach { pred ->
+                            val pi = index[pred.id] ?: return@forEach
+                            val x1 = x(bars[pi].end.plusDays(1)).toPx()
+                            val y1 = (HEAD + ROW * pi + ROW / 2).toPx()
+                            val x2 = x(b.start).toPx()
+                            val y2 = (HEAD + ROW * i + ROW / 2).toPx()
+                            val mid = x1 + 4.dp.toPx()
+                            drawPath(Path().apply { moveTo(x1, y1); lineTo(mid, y1); lineTo(mid, y2); lineTo(x2, y2) }, line, style = Stroke(1.5.dp.toPx()))
+                        }
+                    }
+                    val t = x(today).toPx()
+                    drawLine(now, Offset(t, HEAD.toPx()), Offset(t, size.height), strokeWidth = 2.dp.toPx())
+                }
+                marks.forEach { m ->
+                    Text(if (scale == 2) "${m.year % 100}.${m.monthValue}" else "${m.monthValue}/${m.dayOfMonth}", softWrap = false,
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.offset(x = x(m), y = 14.dp))
+                }
+                bars.forEachIndexed { i, b ->
+                    val color = statusColor(b.status)
+                    val group = s.isGroup(b.job.id)
+                    val width = maxOf(dayW * (ChronoUnit.DAYS.between(b.start, b.end).toInt() + 1), 6.dp)
+                    // 막대가 가늘거나 짧아도 누르기 쉽게 줄 높이 전체를 누를 수 있다.
+                    Box(Modifier.offset(x = x(b.start), y = HEAD + ROW * i).width(maxOf(width, 40.dp)).height(ROW)
+                        .clickable(onClickLabel = "열기") { vm.push(Screen.JobDetail(b.job.id, GoalView.TIMELINE)) })
+                    val base = Modifier.offset(x = x(b.start), y = HEAD + ROW * i + if (group) 19.dp else 13.dp).width(width).height(if (group) 10.dp else 22.dp).clip(RoundedCornerShape(5.dp))
+                    // 대기는 테두리, 나머지는 채움으로 색 외에도 구분된다.
+                    Box(if (b.status == JobStatus.WAITING) base.background(color.copy(alpha = 0.15f)).border(1.5.dp, color, RoundedCornerShape(5.dp)) else base.background(color))
+                    Text("${b.end.monthValue}/${b.end.dayOfMonth}", softWrap = false, style = MaterialTheme.typography.labelSmall,
+                        color = if (b.status == JobStatus.LATE) color else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.offset(x = x(b.start) + width + 8.dp, y = HEAD + ROW * i + 16.dp).background(MaterialTheme.colorScheme.surfaceContainerLow))
+                }
+            }
+        }
+    }
+    all.filter { it.conflict }.forEach {
+        WarnText("'${it.job.what.brief()}': 이전 Job의 기한이 더 늦습니다")
     }
 }
 

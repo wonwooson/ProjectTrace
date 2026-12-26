@@ -185,6 +185,28 @@ class HierarchyTest {
         rejects("상위 Job의 완료") { r.uncancel(Kind.JOB, id("a1"), "x") }
     }
 
+    @Test fun ganttUnfoldsOneLevelAtATime() {
+        r.splitJob(id("a2"), listOf("x", "y"), true)
+        val all = Rules.gantt(s(), s().jobsOfGoal(g), d)
+        fun names(vararg open: Long) = Rules.unfolded(all, open.toSet()).map { it.job.what }
+        assertEquals("처음에는 큰 Job만", listOf("A", "B", "C"), names())
+        assertEquals(listOf("A", "a1", "a2", "B", "C"), names(a))
+        assertEquals("상위가 접혀 있으면 펼친 하위도 감춘다", listOf("A", "B", "C"), names(id("a2")))
+        assertEquals(listOf("A", "a1", "a2", "x", "y", "B", "C"), names(a, id("a2")))
+        val inside = Rules.gantt(s(), s().descendantsOf(a), d)
+        assertEquals("상위 안에서 열면 그 안의 큰 Job만", listOf("a1", "a2"), Rules.unfolded(inside, emptySet()).map { it.job.what })
+    }
+
+    @Test fun ganttFollowsFlowOrder() {
+        // 기한이 가장 빨라도 선후 관계가 없으면 맨 뒤에 온다.
+        r.createJob(g, "따로", d, emptyList())
+        val first = r.createJob(g, "맨 앞", d.plusDays(30), emptyList(), before = listOf(a))
+        val all = Rules.gantt(s(), s().jobsOfGoal(g), d)
+        assertEquals(listOf("맨 앞", "A", "B", "C", "따로"), Rules.unfolded(all, emptySet()).map { it.job.what })
+        assertEquals("일정 만들기와 같은 순서", Rules.inOrder(s(), g, null).map { it.id }, all.map { it.job.id })
+        assertEquals(first, all.first().job.id)
+    }
+
     @Test fun ganttFollowsTree() {
         val bars = Rules.gantt(s(), s().jobsOfGoal(g), d)
         assertEquals(listOf("A", "a1", "a2", "B", "C"), bars.map { it.job.what })

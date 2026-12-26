@@ -37,8 +37,8 @@ class Repo(
             goals = db.list("SELECT id,project_id,text,created_at,canceled_at FROM goal ORDER BY id") {
                 Goal(it.getLong(0), it.getLong(1), it.getString(2), it.getLong(3), it.longOrNull(4))
             },
-            jobs = Rules.rollUp(db.list("SELECT id,project_id,goal_id,what,due_date,created_at,completed_at,completed_log_id,canceled_at,parent_id FROM job ORDER BY id") {
-                Job(it.getLong(0), it.getLong(1), it.getLong(2), it.getString(3), LocalDate.parse(it.getString(4)), it.getLong(5), it.longOrNull(6), it.longOrNull(7), it.longOrNull(8), it.longOrNull(9))
+            jobs = Rules.rollUp(db.list("SELECT id,project_id,goal_id,what,due_date,created_at,completed_at,completed_log_id,canceled_at,parent_id,days,due_fixed FROM job ORDER BY id") {
+                Job(it.getLong(0), it.getLong(1), it.getLong(2), it.getString(3), LocalDate.parse(it.getString(4)), it.getLong(5), it.longOrNull(6), it.longOrNull(7), it.longOrNull(8), it.longOrNull(9), it.longOrNull(10)?.toInt(), it.getLong(11) != 0L)
             }),
             links = db.list("SELECT pred_id,succ_id FROM job_link WHERE removed_at IS NULL ORDER BY id") {
                 JobLink(it.getLong(0), it.getLong(1))
@@ -250,6 +250,49 @@ class Repo(
         db.set("job", jobId, "due_date" to due.toString())
         dropMissed(db, Kind.JOB, jobId)
         log(db, Kind.JOB, jobId, "기한 변경", "기한", old, due.toString(), r)
+    }
+
+    /** 소요일과 납기 고정만 저장하고 기한은 바꾸지 않는다. 소요일이 null 이면 지운다. */
+    fun savePlan(days: Map<Long, Int?>, fixed: Map<Long, Boolean>) = tx { db -> putPlan(db, days, fixed) }
+
+    /**
+     * 소요일로 기한을 다시 계산해 저장한다. 기한이 바뀐 Job 마다 같은 [reason] 으로 이력을 남긴다.
+     * [parentId] 가 있으면 그 Job 의 하위만 바꾼다. 바뀐 Job 의 수를 돌려준다.
+     */
+    fun schedule(goalId: Long, parentId: Long?, start: LocalDate, days: Map<Long, Int?>, fixed: Map<Long, Boolean>, reason: String): Int = tx { db ->
+        val r = required(reason, "변경 사유")
+        putPlan(db, days, fixed)
+        val s = snapshot()
+        val moved = Rules.plan(s, Rules.inOrder(s, goalId, parentId), start).filter { it.moved }
+        if (moved.isEmpty()) throw RuleException("바뀌는 기한이 없습니다.")
+        moved.forEach { p ->
+            writableJob(db, p.job.id)
+            db.set("job", p.job.id, "due_date" to p.end.toString())
+            dropMissed(db, Kind.JOB, p.job.id)
+            log(db, Kind.JOB, p.job.id, "기한 변경", "기한", p.job.due.toString(), p.end.toString(), r)
+        }
+        moved.size
+    }
+
+    private fun putPlan(db: SQLiteDatabase, days: Map<Long, Int?>, fixed: Map<Long, Boolean>) {
+        val s = snapshot()
+        for (id in days.keys + fixed.keys) {
+            val job = s.job(id) ?: notFound()
+            writableJob(db, id)
+            notGroup(db, id, "소요일은 하위 Job에 넣으세요.")
+            if (job.done) throw RuleException("완료된 Job의 소요일은 바꿀 수 없습니다.")
+            val n = if (id in days) days[id] else job.days
+            if (n != null && n !in 1..Rules.MAX_DAYS) throw RuleException("소요일은 1일부터 ${Rules.MAX_DAYS}일까지 넣을 수 있습니다.")
+            if (n != job.days) {
+                db.set("job", id, "days" to n?.toLong())
+                log(db, Kind.JOB, id, "소요일 변경", "소요일", job.days?.let { "${it}일" }, n?.let { "${it}일" })
+            }
+            val f = fixed[id] ?: job.fixed
+            if (f != job.fixed) {
+                db.set("job", id, "due_fixed" to if (f) 1L else 0L)
+                log(db, Kind.JOB, id, if (f) "납기 고정" else "납기 고정 해제")
+            }
+        }
     }
 
     /** 로그와 이전 완료 이력은 그대로 둔다. 다시 완료하려면 새 로그를 등록해야 한다. */

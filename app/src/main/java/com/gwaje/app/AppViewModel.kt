@@ -19,7 +19,7 @@ import java.time.LocalDate
 
 enum class Tab(val label: String) { HOME("홈"), STATUS("현황"), ISSUES("이슈"), LOGS("To do·로그") }
 /** 목표 화면의 네 가지 보기. */
-enum class GoalView(val label: String) { SUMMARY("요약"), TIMELINE("타임라인"), FLOW("흐름도"), BOARD("보드") }
+enum class GoalView(val label: String) { SUMMARY("요약"), FLOW("흐름도"), TIMELINE("타임라인"), BOARD("보드") }
 
 sealed interface Screen {
     data class ProjectDetail(val id: Long) : Screen
@@ -34,6 +34,8 @@ sealed interface Screen {
     /** 흐름도에서 열면 [predId] 다음이나 [succId] 앞에 넣는다. */
     data class NewJob(val goalId: Long, val parentId: Long? = null, val predId: Long? = null, val succId: Long? = null) : Screen
     data class SplitJob(val jobId: Long) : Screen
+    /** [parentId] 가 있으면 그 Job 의 하위만. */
+    data class Schedule(val goalId: Long, val parentId: Long?) : Screen
     data class NewIssue(val jobId: Long?) : Screen
     /** [todo] 면 기한을 받는 To do, 아니면 로그. */
     data class NewLog(val todo: Boolean, val jobId: Long? = null, val issueId: Long? = null, val complete: Boolean = false) : Screen

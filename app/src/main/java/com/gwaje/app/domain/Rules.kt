@@ -43,10 +43,69 @@ data class CloseCheck(val openJobs: Int, val openIssues: Int, val doneJobs: Int,
 
 data class GanttBar(val job: Job, val start: LocalDate, val end: LocalDate, val status: JobStatus, val conflict: Boolean, val depth: Int = 0)
 
+/**
+ * 소요일로 계산한 Job 하나의 일정. [end] 는 새 기한이고, 소요일이 없거나 납기를 고정했으면 지금 기한 그대로다.
+ * [earliest] 는 이전 Job 과 소요일로 볼 때 가장 빨리 끝나는 날. 소요일이 없으면 하루로 본다.
+ */
+data class Plan(val job: Job, val start: LocalDate, val end: LocalDate, val earliest: LocalDate) {
+    val moved get() = end != job.due
+    val late get() = earliest.isAfter(end)
+}
+
 /** 흐름도의 관계 편집에서, 먼저 할 Job 을 고른 뒤 다른 Job 을 누르면 일어나는 일. */
 enum class LinkTap { SELF, LINK, UNLINK, BLOCKED }
 
 object Rules {
+    const val MAX_DAYS = 365
+
+    // ---------- 일정 만들기 ----------
+    private fun weekend(d: LocalDate) = d.dayOfWeek.value > 5
+    /** [d] 나 그 뒤의 첫 평일. */
+    fun workday(d: LocalDate): LocalDate = generateSequence(d) { it.plusDays(1) }.first { !weekend(it) }
+    /** [start] 부터 평일로 [days] 일째 되는 날. */
+    fun addWork(start: LocalDate, days: Int): LocalDate = generateSequence(workday(start)) { workday(it.plusDays(1)) }.elementAt(days - 1)
+    /** [end] 에 끝나려면 시작해야 하는 날. */
+    fun workStart(end: LocalDate, days: Int): LocalDate =
+        generateSequence(end) { it.minusDays(1) }.filter { !weekend(it) }.elementAt(days - 1)
+
+    /** 흐름도에 보이는 순서. 왼쪽 열부터 위에서 아래로, 선후 관계가 없는 Job 은 맨 뒤에 온다. */
+    private fun arrange(jobs: List<Job>, links: List<JobLink>): List<Job> {
+        val (linked, free) = splitLinked(jobs, links)
+        return layers(linked, links).flatten() + free.sortedWith(FREE)
+    }
+    /** 선후 관계가 없는 Job 의 순서. 남은 것부터 기한순. */
+    val FREE = compareBy<Job>({ it.done }, { it.due }, { it.id })
+
+    /** 흐름도에 보이는 순서로 모든 하위까지. 하위는 상위 바로 다음에 온다. */
+    fun inOrder(s: Snapshot, goalId: Long, parentId: Long?): List<Job> =
+        arrange(s.levelOf(goalId, parentId), s.links).flatMap { listOf(it) + inOrder(s, goalId, it.id) }
+
+    /**
+     * [jobs] 가운데 남은 실행 Job 의 일정. 모두 [from] 이후에, 이전 Job 이 끝난 다음 평일에 시작한다.
+     * 끝난 Job 은 실제 완료일을, [jobs] 밖의 Job 은 지금 기한을 쓴다.
+     */
+    fun plan(s: Snapshot, jobs: List<Job>, from: LocalDate): List<Plan> {
+        val scope = jobs.filter { !it.done && !s.isGroup(it.id) }
+        val ids = scope.map { it.id }.toSet()
+        val made = HashMap<Long, Plan>()
+        lateinit var make: (Job) -> Plan
+        fun finish(j: Job): LocalDate = when {
+            j.done -> j.completedAt!!.toLocalDate()
+            s.isGroup(j.id) -> s.childrenOf(j.id).maxOf { finish(it) }
+            // 고정한 납기를 지킬 수 없으면 뒤의 Job 은 실제로 가능한 날부터 잡는다.
+            j.id in ids -> make(j).let { maxOf(it.end, it.earliest) }
+            else -> j.due
+        }
+        make = { j ->
+            made[j.id] ?: run {
+                val start = workday(maxOf(from, s.waitsFor(j).maxOfOrNull { finish(it).plusDays(1) } ?: from))
+                val earliest = addWork(start, j.days ?: 1)
+                Plan(j, start, if (j.days == null || j.fixed) j.due else earliest, earliest).also { made[j.id] = it }
+            }
+        }
+        return scope.map { make(it) }
+    }
+
     /**
      * 하위가 있는 Job 의 기한과 완료를 하위에서 계산해 넣는다. 하위가 모두 끝나야 끝난 것이고,
      * 기한은 남은 하위 가운데 가장 늦은 것이다. 저장하지 않으므로 하위를 바꾸면 저절로 따라간다.
@@ -223,7 +282,7 @@ object Rules {
         return jobs.partition { it.id in linked }
     }
 
-    /** 흐름도의 단계. 같은 단계의 Job 은 병행할 수 있다. */
+    /** 흐름도의 열. 같은 열의 Job 은 병행할 수 있다. */
     fun layers(jobs: List<Job>, links: List<JobLink>): List<List<Job>> {
         val ids = jobs.map { it.id }.toSet()
         val preds = links.filter { it.pred in ids && it.succ in ids }.groupBy({ it.succ }, { it.pred })
@@ -237,8 +296,8 @@ object Rules {
     }
 
     /**
-     * 단계를 건너뛰는 연결이 돌아갈 위치. 값은 사이에 있는 단계의 카드 수 중 가장 큰 값이며, 선은 그 줄 아래로 지나간다.
-     * 바로 다음 단계로 가는 연결은 돌아갈 필요가 없어 넣지 않는다.
+     * 열을 건너뛰는 연결이 돌아갈 위치. 값은 사이에 있는 열의 카드 수 중 가장 큰 값이며, 선은 그 줄 아래로 지나간다.
+     * 바로 다음 열로 가는 연결은 돌아갈 필요가 없어 넣지 않는다.
      */
     fun detours(layers: List<List<Job>>, links: List<JobLink>): Map<JobLink, Int> {
         val step = layers.flatMapIndexed { i, l -> l.map { it.id to i } }.toMap()
@@ -251,24 +310,32 @@ object Rules {
     /**
      * Job 에는 시작일 입력이 없으므로 막대의 시작은 계산한 값이다.
      * 이전 Job 이 있으면 그 완료일(미완료면 기한) 다음 날, 없으면 과제 시작일과 등록일 중 늦은 날.
+     * 소요일이 있으면 끝에서 소요일만큼 거슬러 간 날과 비교해 늦은 날을 쓴다.
      * 이전 Job 은 [jobs] 밖에 있어도 계산에 넣는다. 하위가 있는 Job 의 막대는 하위 전체의 기간이고, 하위는 바로 아래에 이어진다.
+     * 줄의 순서는 흐름도와 같다.
      */
     fun gantt(s: Snapshot, jobs: List<Job>, today: LocalDate): List<GanttBar> {
-        val order = compareBy<GanttBar>({ it.start }, { it.end }, { it.job.id })
         val ids = jobs.map { it.id }.toSet()
         fun leaf(job: Job, depth: Int): GanttBar {
             val end = job.completedAt?.toLocalDate() ?: job.due
             val preds = s.waitsFor(job)
             val registered = job.createdAt.toLocalDate()
-            val start = if (preds.isEmpty()) s.project(job.projectId)?.let { maxOf(it.startDate, registered) } ?: registered
+            val free = if (preds.isEmpty()) s.project(job.projectId)?.let { maxOf(it.startDate, registered) } ?: registered
             else preds.maxOf { it.completedAt?.toLocalDate() ?: it.due }.plusDays(1)
+            val start = job.days?.let { maxOf(free, workStart(end, it)) } ?: free
             return GanttBar(job, if (start.isAfter(end)) end else start, end, status(s, job, today), dueConflict(s, job), depth)
         }
         fun rows(job: Job, depth: Int): List<GanttBar> {
-            val below = s.childrenOf(job.id).map { rows(it, depth + 1) }.sortedWith { a, b -> order.compare(a.first(), b.first()) }
+            val below = arrange(s.childrenOf(job.id), s.links).map { rows(it, depth + 1) }
             if (below.isEmpty()) return listOf(leaf(job, depth))
             return listOf(GanttBar(job, below.minOf { it.first().start }, below.maxOf { it.first().end }, status(s, job, today), dueConflict(s, job), depth)) + below.flatten()
         }
-        return jobs.filter { it.parentId !in ids }.map { rows(it, 0) }.sortedWith { a, b -> order.compare(a.first(), b.first()) }.flatten()
+        return arrange(jobs.filter { it.parentId !in ids }, s.links).flatMap { rows(it, 0) }
+    }
+
+    /** [open] 에 넣은 상위의 하위만 남긴다. 상위가 접혀 있으면 펼친 하위도 감춘다. */
+    fun unfolded(bars: List<GanttBar>, open: Set<Long>): List<GanttBar> {
+        val shown = HashSet<Long>()
+        return bars.filter { b -> (b.depth == 0 || (b.job.parentId in shown && b.job.parentId in open)).also { if (it) shown += b.job.id } }
     }
 }

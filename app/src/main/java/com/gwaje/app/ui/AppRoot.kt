@@ -109,6 +109,7 @@ fun AppRoot(vm: AppViewModel) {
                     is Screen.NewGoals -> NewGoalsScreen(vm, screen.projectId)
                     is Screen.NewJob -> NewJobScreen(vm, screen)
                     is Screen.SplitJob -> SplitJobScreen(vm, screen.jobId)
+                    is Screen.Schedule -> ScheduleScreen(vm, screen.goalId, screen.parentId)
                     is Screen.NewIssue -> NewIssueScreen(vm, screen.jobId)
                     is Screen.NewLog -> NewLogScreen(vm, screen)
                     is Screen.Goals -> GoalsScreen(vm, screen.projectId)
@@ -190,6 +191,7 @@ private fun title(vm: AppViewModel, screen: Screen?): String = when (screen) {
     is Screen.NewGoals -> "목표 등록"
     is Screen.NewJob -> "Job 등록"
     is Screen.SplitJob -> "하위 Job 등록"
+    is Screen.Schedule -> "일정 만들기"
     is Screen.NewIssue -> "이슈 등록"
     is Screen.NewLog -> if (screen.todo) "To do 등록" else "로그 등록"
     is Screen.Goals -> "목표 관리"

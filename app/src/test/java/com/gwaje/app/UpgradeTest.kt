@@ -112,6 +112,23 @@ class UpgradeTest {
         h.close()
     }
 
+    /** 버전 4(하위 Job까지)로 쓰던 데이터. */
+    @Test fun upgradeKeepsV4Data() {
+        val app = RuntimeEnvironment.getApplication()
+        val file = app.getDatabasePath("gwaje.db").apply { parentFile!!.mkdirs() }
+        SQLiteDatabase.openOrCreateDatabase(file, null).use {
+            fillV1(it); Db.migrate(it, 1, 4)
+            it.execSQL("INSERT INTO job(id,project_id,goal_id,what,due_date,created_at,parent_id) VALUES(3,1,1,'하위','2026-12-29',1006,2)"); it.version = 4
+        }
+        val h = Db(app, File(temp.root, "b")); val db = h.writableDatabase
+        val r = Repo({ db }, File(temp.root, "b"), "test")
+        val s = r.snapshot()
+        assertEquals(2L, s.job(3)!!.parentId); assertEquals("일", s.job(1)!!.what)
+        assertTrue(s.jobs.all { it.days == null && !it.fixed })
+        assertEquals(1, r.autoBackups().count { it.name.startsWith("업데이트전-v4") })
+        h.close()
+    }
+
     @Test fun goalTextStillLocked() {
         val h = Db(RuntimeEnvironment.getApplication(), File(temp.root, "b")); val db = h.writableDatabase
         val r = Repo({ db }, File(temp.root, "b"), "test")

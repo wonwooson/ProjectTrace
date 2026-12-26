@@ -33,6 +33,7 @@ fun JobDetailScreen(vm: AppViewModel, id: Long, view: GoalView? = null) {
             Spacer(Modifier.weight(1f))
             if (!job.done && !readOnly) PillButton(onClick = { changing = true }) { Text("기한 변경") }
         }
+        listOfNotNull(job.days?.let { "소요일 ${it}일" }, if (job.fixed) "납기 고정" else null).takeIf { it.isNotEmpty() }?.let { Hint(it.joinToString(", ")) }
         LockHint(s, job, self = true)
         if (job.done) Hint("${job.completedAt?.formatTime().orEmpty()} 완료")
         if (!job.canceled && Rules.dueConflict(s, job)) WarnText("이전 Job의 기한이 이 Job보다 늦습니다")

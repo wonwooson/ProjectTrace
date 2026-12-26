@@ -36,6 +36,12 @@ object Sample {
 
         r.createJob(g2, "결과 보고서 쓰기 (하위로 나누기)", day(30), emptyList())
 
+        // 일정 만들기를 시험할 소요일. '계약'은 비워 두고 '당일 진행'은 납기를 고정한다.
+        val s = r.snapshot()
+        fun id(part: String) = s.jobsOf(p).single { it.what.startsWith(part) }.id
+        r.savePlan(mapOf(old to 1, visit to 2, id("참가자 명단") to 1, id("다과") to 1, pick to 2, id("강사 일정") to 3, id("교재") to 4,
+            write to 1, id("참가 신청") to 3, id("당일") to 1, id("결과 보고서") to 5), mapOf(id("당일") to true))
+
         r.addLog("후보 3곳의 비용과 위치를 비교함", day(-1), search, null, true)
         r.createIssue(visit, "주차 공간이 부족할 수 있음")
         r.addLog("방문 시간 전화로 확인", today, visit, null, false, day(1))

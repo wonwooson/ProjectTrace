@@ -87,8 +87,14 @@ object Schema {
         block("job_fixed", "BEFORE UPDATE OF id, project_id, goal_id, created_at ON job"),
     )
 
+    /** 일정 만들기에 쓰는 소요일(토·일 제외)과, 기한을 바꾸지 않을 Job 의 표시. */
+    private val V5 = listOf(
+        "ALTER TABLE job ADD COLUMN days INTEGER CHECK(days > 0)",
+        "ALTER TABLE job ADD COLUMN due_fixed INTEGER NOT NULL DEFAULT 0 CHECK(due_fixed IN (0,1))",
+    )
+
     /** steps[n] 을 적용하면 버전 n+1 이 된다. 새 버전은 여기 끝에 추가. */
-    val steps: List<List<String>> = listOf(V1, V2, V3, V4)
+    val steps: List<List<String>> = listOf(V1, V2, V3, V4, V5)
     val version: Int get() = steps.size
 
     /** 복원 시 넣는 순서(부모 먼저). 새 테이블은 끝에 추가. */

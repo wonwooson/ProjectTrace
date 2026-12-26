@@ -39,6 +39,8 @@ data class Job(
     val createdAt: Long, val completedAt: Long?, val completedLogId: Long?, val canceledAt: Long? = null,
     /** 상위 Job. 하위가 있는 Job 의 [due] 와 [completedAt] 은 하위에서 계산한 값이다. */
     val parentId: Long? = null,
+    /** 소요일(토·일 제외). [fixed] 면 일정을 만들 때 기한을 바꾸지 않는다. */
+    val days: Int? = null, val fixed: Boolean = false,
 ) {
     val canceled get() = canceledAt != null
     val code get() = Kind.JOB.code(id)
