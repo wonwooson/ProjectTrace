@@ -14,8 +14,8 @@ android {
         applicationId = "com.gwaje.app" // 바꾸면 다른 앱으로 인식되어 기존 데이터를 읽지 못한다.
         minSdk = 26
         targetSdk = 36
-        versionCode = 1       // 업데이트할 때마다 1씩 올린다.
-        versionName = "1.0.0" // 변경 이력에 함께 기록된다.
+        versionCode = 2       // 업데이트할 때마다 1씩 올린다.
+        versionName = "1.1.0" // 변경 이력에 함께 기록된다.
     }
     buildTypes {
         // 시험용(debug)은 별도 앱으로 설치되어 실제 데이터와 섞이지 않는다.
